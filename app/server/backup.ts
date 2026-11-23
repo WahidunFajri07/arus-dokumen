@@ -1,0 +1,11 @@
+import { backup } from 'node:sqlite';
+import {mkdirSync,cpSync,writeFileSync} from 'node:fs';
+import path from 'node:path';
+import {db,dataDir,now} from './store.ts';
+const target=path.resolve(process.argv[2]||path.join(dataDir,'backups',new Date().toISOString().replace(/[:.]/g,'-')));
+if(target===dataDir||dataDir.startsWith(target+path.sep))throw new Error('Tujuan backup harus terpisah dari root database.');
+mkdirSync(target,{recursive:true});
+await backup(db,path.join(target,'arus.sqlite'));
+for(const dir of ['uploads','artifacts'])cpSync(path.join(dataDir,dir),path.join(target,dir),{recursive:true});
+writeFileSync(path.join(target,'backup.json'),JSON.stringify({created:now(),schema:1,notes:'Hentikan aplikasi sebelum pemulihan. Pulihkan database dan folder uploads/artifacts ke ARUS_DATA_DIR yang sama. Jalur sumber absolut tetap ditelusuri.'},null,2));
+db.close();console.log(`Backup selesai: ${target}`);

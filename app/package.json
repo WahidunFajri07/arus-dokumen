@@ -1,0 +1,52 @@
+{
+  "name": "arus-mail-merge",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=24.13.0 <25"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "vinext dev --port 5173 --hostname 127.0.0.1",
+    "dev:api": "node --watch server/index.ts",
+    "build": "node scripts/prepare-assets.mjs && vinext build",
+    "start": "node scripts/start.mjs",
+    "test": "node --test tests/domain.test.ts tests/api.test.ts tests/deletion.test.ts tests/workflow.test.ts tests/history.test.ts tests/masters.test.ts tests/sequences.test.ts tests/template-crud.test.ts tests/template-selection.test.ts tests/original-templates.test.ts tests/adaptive-import.test.ts tests/template-fit.test.ts",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "backup": "node server/backup.ts",
+    "maintenance": "node server/maintenance.ts",
+    "restore": "node server/restore.ts"
+  },
+  "dependencies": {
+    "lucide-react": "^1.31.0",
+    "next": "16.3.4",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "helmet": "^8.1.0",
+    "archiver": "^7.0.1",
+    "pdfkit": "^0.17.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "^3.25.76",
+    "pdfjs-dist": "^5.4.296"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.0.2",
+    "@vitejs/plugin-rsc": "0.5.26",
+    "react-server-dom-webpack": "19.2.6",
+    "typescript": "5.9.3",
+    "vinext": "1.0.0-beta.5",
+    "vite": "8.0.13",
+    "@types/express": "^5.0.3",
+    "@types/multer": "^2.0.0",
+    "@types/pdfkit": "^0.17.3",
+    "@types/archiver": "^6.0.3",
+    "@playwright/test": "^1.56.1"
+  },
+  "type": "module"
+}

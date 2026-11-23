@@ -1,0 +1,7 @@
+import { app } from './api.ts';
+import { recoverJobs } from './jobs.ts';
+import { maintain } from './maintenance.ts';
+const port=Number(process.env.ARUS_API_PORT||3001);
+const server=app.listen(port,process.env.ARUS_HOST||'127.0.0.1',()=>{console.log(`Arus API: http://127.0.0.1:${port}`);recoverJobs();try{maintain();}catch(e){console.error('Retensi belum dapat diterapkan:',(e as Error).message);}});
+const retentionTimer=setInterval(()=>{try{maintain();}catch(e){console.error('Retensi:',(e as Error).message);}},86400000);retentionTimer.unref();
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));

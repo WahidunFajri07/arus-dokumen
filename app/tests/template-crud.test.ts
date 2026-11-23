@@ -1,0 +1,43 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+const scratch=mkdtempSync(path.join(tmpdir(),'arus-template-crud-'));process.env.ARUS_DATA_DIR=scratch;
+const {app}=await import('../server/api.ts'),{db,id,now,hash,templates,records}=await import('../server/store.ts');
+const {sampleSnapshot}=await import('../server/master-samples.ts'),{renderPDF}=await import('../server/pdf.ts');
+const {inspectBook,commitImport}=await import('../server/importer.ts');
+const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as any).port}/api`;let cookie='';
+async function request(url:string,method='GET',body?:any,session=cookie){const r=await fetch(base+url,{method,headers:{Cookie:session,'X-Requested-With':'arus',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {r,data:await r.json() as any};}
+async function ok(url:string,method='GET',body?:any){const r=await request(url,method,body);assert.equal(r.r.status,200,JSON.stringify(r.data));return r.data;}
+after(async()=>{await new Promise<void>(r=>server.close(()=>r()));db.close();rmSync(scratch,{recursive:true,force:true});});
+test('template CRUD: saved edits, stale proof/version protection, deletion, restart and published snapshots',async()=>{
+ const setup=await request('/auth/setup','POST',{name:'TEMPLATE CRUD UJI',email:'crud@arus.test',password:'template-crud-test-password'});cookie=setup.r.headers.get('set-cookie')!.split(';')[0];const user=setup.data.user;
+ const editable=await ok('/templates/pt/editor');assert.equal(editable.layout.format,'builtin');
+ const stopEditable=await ok('/templates/stop/editor');assert.equal((await renderPDF(sampleSnapshot(stopEditable),'stop',true)).subarray(0,4).toString(),'%PDF');
+ const draft=await ok('/template-drafts','POST',{kind:'pt',title:editable.title,layout:editable.layout,baseVersion:editable.version});
+ assert.equal((await ok('/templates/pt')).version,1);
+ await fetch(base+`/template-drafts/${draft.id}/preview`,{headers:{Cookie:cookie}});
+ const layout=structuredClone(editable.layout);layout.rows.find((r:any)=>r.cells.some((c:any)=>c.text===editable.title)).cells[0].text='JUDUL TEMPLATE CRUD UJI';
+ const updated=await ok('/template-drafts/'+draft.id,'PUT',{kind:'pt',title:'TEMPLATE CRUD DIUBAH',layout,expectedHash:draft.hash,baseVersion:1});assert.equal(updated.id,draft.id);assert.notEqual(updated.hash,draft.hash);
+ assert.equal((await request('/template-drafts/'+draft.id,'PUT',{kind:'pt',title:'TEMPLATE CRUD USANG',layout,expectedHash:draft.hash})).r.status,409);
+ const activation={draftId:draft.id,proofHash:updated.hash,baseVersion:1,confirmed:true};assert.equal((await request('/templates/pt/activate','POST',activation)).r.status,409);
+ const proof=await fetch(base+`/template-drafts/${draft.id}/preview`,{headers:{Cookie:cookie}});assert.equal(proof.status,200);const active=await ok('/templates/pt/activate','POST',activation);assert.equal(active.title,'TEMPLATE CRUD DIUBAH');
+ assert.equal((await request('/templates/pt','PUT',{title:'JUDUL DARI FORM USANG',active:true,expectedVersion:1})).r.status,409);
+ const body=readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx'),sheet=inspectBook(body).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,body,'CRUD DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);
+ const snapshot=sampleSnapshot(active);snapshot.work.id=records()[0].id;const jobId=id(),fileId=id(),filePath=path.join(scratch,'artifacts',fileId+'.pdf'),bytes=await renderPDF(snapshot,'pt',true);writeFileSync(filePath,bytes);
+ const job={id:jobId,owner:user.id,created:now(),status:'succeeded',mode:'pt',completed:1,total:1,items:[{status:'succeeded',snapshot}]};db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(jobId,user.id,id(),job.status,job.created,JSON.stringify(job));db.prepare('INSERT INTO reservations VALUES(?,?,?,?,?,?,?)').run(id(),'DUMMY','pt',snapshot.work.supplement.numberPT,snapshot.work.id,1,jobId);db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?,?,?)').run(fileId,jobId,snapshot.work.id,'pt',filePath,'CRUD-DUMMY.pdf',hash(bytes));
+ const runningId=id(),running={...job,id:runningId,status:'running',items:[{status:'pending',snapshot}]};db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(runningId,user.id,id(),running.status,now(),JSON.stringify(running));const revisions=records().map(w=>w.revision);
+ const deletion={expectedVersion:active.version,confirmed:true};assert.equal((await request('/templates/pt','DELETE',deletion)).r.status,409);assert.deepEqual(records().map(w=>w.revision),revisions);assert.equal((await ok('/templates/pt')).active,true);
+ db.prepare('UPDATE jobs SET status=?,data=? WHERE id=?').run('failed',JSON.stringify({...running,status:'failed'}),runningId);
+ await ok('/admin/users','POST',{name:'ADMIN LAIN UJI',email:'other@arus.test',password:'template-crud-test-password',roles:['admin'],units:['*']});const other=await request('/auth/login','POST',{email:'other@arus.test',password:'template-crud-test-password'}),otherCookie=other.r.headers.get('set-cookie')!.split(';')[0];
+ assert.equal((await request('/template-drafts/'+draft.id,'DELETE',{expectedHash:updated.hash,confirmed:true},otherCookie)).r.status,404);assert.equal((await request('/templates/pt','DELETE',deletion,otherCookie)).r.status,403);
+ assert.equal((await request('/templates/pt','DELETE',{expectedVersion:active.version})).r.status,400);assert.equal((await request('/templates/pt','DELETE',{expectedVersion:1,confirmed:true})).r.status,409);
+ await ok('/templates/pt','DELETE',deletion);assert.equal((await request('/templates/pt')).r.status,404);assert.equal((await request('/templates/pt/editor')).r.status,404);assert.equal((await request('/templates/pt','PUT',{title:'COBA MENGAKTIFKAN LAGI',active:true})).r.status,404);assert.equal(templates().find(t=>t.kind==='pt')!.active,false);
+ execFileSync(process.execPath,['--input-type=module','-e',"const {templates,db}=await import('./server/store.ts');if(!templates().find(t=>t.kind==='pt')?.deleted)process.exit(1);db.close();"],{cwd:process.cwd(),env:{...process.env,ARUS_DATA_DIR:scratch}});
+ const old=await ok('/jobs/'+jobId);assert.equal(old.items[0].snapshot.templates[0].version,active.version);assert.equal(old.items[0].snapshot.templates[0].deleted,undefined);assert.equal(hash(readFileSync(filePath)),hash(bytes));assert.equal((await fetch(base+'/files/'+fileId,{headers:{Cookie:cookie}})).status,200);assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,1);
+ assert.equal((await request('/template-drafts/'+draft.id,'DELETE',{expectedHash:draft.hash,confirmed:true})).r.status,409);await ok('/template-drafts/'+draft.id,'DELETE',{expectedHash:updated.hash,confirmed:true});assert.equal((await request('/template-drafts/'+draft.id)).r.status,404);
+ const tombstone=templates().find(t=>t.kind==='pt')!,replacement=await ok('/template-drafts','POST',{kind:'pt',title:'TEMPLATE PENGGANTI UJI',layout,baseVersion:tombstone.version});await fetch(base+`/template-drafts/${replacement.id}/preview`,{headers:{Cookie:cookie}});const restored=await ok('/templates/pt/activate','POST',{draftId:replacement.id,proofHash:replacement.hash,baseVersion:replacement.baseVersion,confirmed:true});assert.equal(restored.active,true);assert(!restored.deleted);assert(restored.version>active.version);
+ await ok('/template-drafts/'+replacement.id,'DELETE',{expectedHash:replacement.hash,confirmed:true});assert.equal((await ok('/templates/pt')).active,true);assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,1);assert((db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action='template.deleted'").get() as any).n>=1);
+});

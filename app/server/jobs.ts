@@ -1,0 +1,82 @@
+import { writeFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import type { User, Work, Mode, Kind } from '../shared/domain.ts';
+import { kinds, canAccess, validate, csvCell } from '../shared/domain.ts';
+import { db, id, now, hash, audit, records, approvalHash, snapshot, profileFor, templates,templatesFor, transaction, dataDir } from './store.ts';
+import { renderPDF, type DocumentSnapshot } from './pdf.ts';
+import {checkSequenceClaims} from './sequences.ts';
+
+type JobItem={snapshot:DocumentSnapshot;status:'pending'|'succeeded'|'failed';error?:string};
+export type Job={id:string;owner:string;created:string;status:string;mode:Mode;items:JobItem[];completed:number;total:number};
+const running=new Set<string>();
+function persist(job:Job) { db.prepare('UPDATE jobs SET status=?,data=? WHERE id=?').run(job.status,JSON.stringify(job),job.id); }
+export function getJob(jobId:string):Job|undefined { const row=db.prepare('SELECT data FROM jobs WHERE id=?').get(jobId) as any;return row?JSON.parse(row.data):undefined; }
+export function jobAllowed(job:Job,user:User) {return job.items.every(i=>canAccess(user,i.snapshot.work.raw.ulp));}
+export function createJob(user:User, works:Work[],mode:Mode) {
+  if(!works.length) throw new Error('Pilih minimal satu pekerjaan.');
+  const all=records();
+  for(const work of works) {
+    const issues=validate(work,{profile:profileFor(work),templates:templatesFor(work),duplicate:all.filter(w=>w.raw.wo===work.raw.wo).length>1,mode});
+    if(issues.some(i=>i.severity==='error'||(i.severity==='review'&&!i.resolved))) throw new Error(`WO ${work.raw.wo} belum lolos validasi.`);
+    if(!work.approval||work.approval.mode!==mode||work.approval.hash!==approvalHash(work,mode)) throw new Error(`WO ${work.raw.wo} belum disetujui untuk mode ini atau data berubah.`);
+  }
+  const key=hash(JSON.stringify({mode,records:works.map(w=>[w.id,w.revision,w.approval?.hash]).sort()}));
+  const existing=db.prepare('SELECT id FROM jobs WHERE key=?').get(key) as any;
+  if(existing) {const job=getJob(existing.id)!;const restored=db.prepare('DELETE FROM job_history_hidden WHERE user_id=? AND job_id=?').run(user.id,job.id);if(restored.changes)audit(user.id,'history.restored',job.id,{reason:'generation_requested'});if(['failed','partial_failed'].includes(job.status)) runJob(job.id);return job;}
+  const job:Job={id:id(),owner:user.id,created:now(),status:'queued',mode,items:works.map(work=>({snapshot:snapshot(work,mode) as DocumentSnapshot,status:'pending'})),completed:0,total:works.length*kinds(mode).length};
+  transaction(()=> {
+    checkSequenceClaims(works,kinds(mode));
+    db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(job.id,user.id,key,job.status,job.created,JSON.stringify(job));
+    for(const work of works) for(const kind of kinds(mode)) {
+      const number=kind==='pt'?work.supplement.numberPT:work.supplement.numberSTOP;
+      try {db.prepare('INSERT INTO reservations VALUES(?,?,?,?,?,?,?)').run(id(),profileFor(work)!.organizationKey,kind,number,work.id,work.revision,job.id);} catch {throw new Error(`Nomor ${number} sudah dikunci/diterbitkan. Gunakan riwayat atau perbaiki nomor, pratinjau, dan setujui ulang.`);}
+    }
+    audit(user.id,'job.queued',job.id,{records:works.map(w=>w.id),mode});
+  });
+  runJob(job.id);
+  return job;
+}
+export function runJob(jobId:string) {
+  if(running.has(jobId)) return;
+  running.add(jobId);
+  setImmediate(async()=> {
+    const job=getJob(jobId);
+    if(!job){running.delete(jobId);return;}
+    job.status='running';persist(job);
+    try {
+      for(const item of job.items) {
+        if(item.status==='succeeded') continue;
+        try {
+          for(const kind of kinds(job.mode)) {
+            const previous=db.prepare('SELECT id,path FROM artifacts WHERE job_id=? AND record_id=? AND kind=?').get(job.id,item.snapshot.work.id,kind) as any;
+            if(previous&&existsSync(previous.path)) continue;
+            const buffer=await renderPDF(item.snapshot,kind,true);
+            const w=item.snapshot.work;
+            const name=`${kind==='pt'?'BA-PT':'BA-STOP'}_${w.raw.ulp}_${w.raw.wo}_${w.id.slice(0,8)}.pdf`.replace(/[^a-zA-Z0-9_.-]/g,'_');
+            const artifactId=previous?.id||id(), filePath=path.join(dataDir,'artifacts',artifactId+'.pdf');
+            writeFileSync(filePath,buffer);
+            db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash').run(artifactId,job.id,w.id,kind,filePath,name,hash(buffer));
+          }
+          item.status='succeeded';delete item.error;
+        } catch(error) {item.status='failed';item.error=error instanceof Error?error.message:'Render gagal.';}
+        job.completed=(db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE job_id=?').get(job.id) as any).n;
+        persist(job);
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+      job.status=job.items.every(i=>i.status==='succeeded')?'succeeded':job.items.some(i=>i.status==='succeeded')?'partial_failed':'failed';
+      audit(job.owner,'job.'+job.status,job.id,{completed:job.completed,total:job.total});
+    } finally {persist(job);running.delete(jobId);}
+  });
+}
+export function manifest(job:Job) {
+  const rows=[['record_id','sheet','baris','ULP','WO','jenis','nomor_BA','versi_template','nama_file','status_paket','alasan']];
+  for(const item of job.items) for(const kind of kinds(job.mode)) {
+    const w=item.snapshot.work;
+    const artifact=db.prepare('SELECT name FROM artifacts WHERE job_id=? AND record_id=? AND kind=?').get(job.id,w.id,kind) as any;
+    rows.push([w.id,w.sourceSheet,String(w.sourceRow),String(w.raw.ulp),String(w.raw.wo),kind,kind==='pt'?w.supplement.numberPT:w.supplement.numberSTOP,String(item.snapshot.templates.find(t=>t.kind===kind)?.version),artifact?.name??'',item.status,item.error??'']);
+  }
+  return '\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
+}
+export function recoverJobs() {
+  for(const row of db.prepare("SELECT id FROM jobs WHERE status IN ('queued','running')").all() as any[]) runJob(row.id);
+}

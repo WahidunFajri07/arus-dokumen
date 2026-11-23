@@ -1,0 +1,37 @@
+# Dokumen dan data kerja
+*.[mM][dD]
+/docs/
+/WhatsApp Image *
+*.[xX][lL][sS]*
+!/FORM_BA_STOP_DUMMY_10_BARIS.xlsx
+
+data/
+data-*/
+uploads/
+artifacts/
+backups/
+*.sqlite*
+*.zip
+
+# Kredensial dan pengaturan lokal
+.env*
+.aws/
+.ssh/
+.secrets/
+secrets/
+credentials.json
+*.pem
+*.key
+
+# Dependensi dan hasil build
+node_modules/
+.tools/
+dist/
+.vinext/
+.next/
+.sites-runtime/
+test-results/
+next-env.d.ts
+*.tsbuildinfo
+*.log
+

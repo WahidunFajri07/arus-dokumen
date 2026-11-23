@@ -1,0 +1,18 @@
+'use client';
+import {useEffect,useState} from 'react';
+import type {Mode,Template,WorkView} from '../../shared/domain';
+import {kinds} from '../../shared/domain';
+import {post} from '../../shared/client';
+import {Button,Field} from './ui';
+import {templateOptionLabel} from '../../shared/templates';
+import {TemplateFit} from './template-fit';
+import {assessTemplateFit} from '../../shared/template-fit';
+export function ProcessTemplates({options,defaults,works,previewWorks=[],mode,canEdit,refresh,notify,pending}:{options:Template[];defaults:Template[];works:WorkView[];previewWorks?:WorkView[];mode:Mode;canEdit:boolean;refresh:()=>Promise<void>;notify:(s:string,error?:boolean)=>void;pending:(changed:boolean)=>void}){
+ const [selection,setSelection]=useState<{pt?:string;stop?:string}>({}),[busy,setBusy]=useState(false);
+ const fitting=works.length?works:previewWorks;
+ useEffect(()=>{const next:{pt?:string;stop?:string}={};for(const kind of kinds(mode)){const fallback=defaults.find(t=>t.kind===kind&&t.active&&!t.deleted)?.id||'',values=new Set(works.map(w=>w.templateSelection?.[kind]||fallback));next[kind]=values.size===1?[...values][0]:!works.length?fallback:'';}setSelection(next);},[works.map(w=>w.id+':'+w.revision).join('|'),mode,defaults.map(t=>t.id+':'+t.version).join('|')]);
+ const valid=kinds(mode).every(kind=>options.some(t=>t.id===selection[kind]&&t.kind===kind&&t.active&&!t.deleted));
+ const changed=works.length>0&&kinds(mode).some(kind=>{const current=new Set(works.map(w=>w.templateSelection?.[kind]||defaults.find(t=>t.kind===kind&&t.active&&!t.deleted)?.id||''));return (selection[kind]||'')!==(current.size===1?[...current][0]:'');});
+ useEffect(()=>pending(changed||busy),[changed,busy,pending]);
+ return <section className="panel process-template-panel"><div className="panel-heading"><div><h3>Template untuk proses ini</h3><p>{works.length?`Cocokkan kebutuhan surat dengan data ${works.length} pekerjaan terpilih.`:'Centang pekerjaan untuk melihat kecocokan template dan data impor.'} Hanya template aktif yang tersedia.</p></div></div><div className="process-template-body"><div className="form-grid">{kinds(mode).map(kind=><Field key={kind} label={kind==='pt'?'Template Pemasukan Tegangan':'Template BA STOP'}><select disabled={!works.length||!canEdit||busy} value={options.some(t=>t.id===selection[kind]&&t.active&&!t.deleted)?selection[kind]:''} onChange={e=>setSelection(s=>({...s,[kind]:e.target.value}))}><option value="">Pilih template aktif…</option>{options.filter(t=>t.kind===kind&&t.active&&!t.deleted).map(t=><option value={t.id} key={t.id}>{templateOptionLabel(t)}{fitting.length?' / '+new Set(fitting.flatMap(w=>assessTemplateFit(w,w.profile,t,kind,mode).fields.filter(f=>f.status==='missing').map(f=>f.field))).size+' jenis data perlu dilengkapi':''}</option>)}</select></Field>)}</div>{kinds(mode).map(kind=>{const t=options.find(t=>t.id===selection[kind]);return t?<TemplateFit key={kind} works={fitting} template={t} kind={kind} mode={mode}/>:null;})}<div className="process-template-footer"><p className="small muted">Terapkan pilihan sebelum memeriksa surat. Mengganti template membatalkan persetujuan sebelumnya.</p><Button variant="secondary" loading={busy} disabled={!works.length||!canEdit||!valid} onClick={async()=>{setBusy(true);try{await post('/records/templates',{ids:works.map(w=>w.id),mode,selection,revisions:Object.fromEntries(works.map(w=>[w.id,w.revision]))});await refresh();notify('Template pilihan diterapkan. Pratinjau dan PDF mengikuti pilihan ini.');}catch(e){notify((e as Error).message,true);}finally{setBusy(false);}}}>Terapkan template</Button></div></div></section>;
+}

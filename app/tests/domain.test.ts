@@ -1,0 +1,48 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {formatVolume,validDate,numberValue,csvCell} from '../shared/domain.ts';
+const scratch=mkdtempSync(path.join(tmpdir(),'arus-domain-'));
+process.env.ARUS_DATA_DIR=scratch;
+const {inspectBook,parseWorks,readBook,inspectSheet}=await import('../server/importer.ts');
+const {db}=await import('../server/store.ts');
+after(()=>{db.close();rmSync(scratch,{recursive:true,force:true});});
+const file=readFileSync('../WO 2026.xlsx');
+const digest=createHash('sha256').update(file).digest('hex');
+test('actual workbook: merged headers, 346 candidates, footer excluded, hidden sheet not selected',()=>{
+  const result=inspectBook(file);
+  assert.equal(result.suggestedSheet,'Sheet1 (2)');
+  assert.equal(result.sheets.find(s=>s.name==='Sheet1')!.hidden,true);
+  const main=result.sheets.find(s=>s.name===result.suggestedSheet)!;
+  assert.equal(main.headerRow,4);
+  assert.equal(main.mapping.jtr,'D');assert.equal(main.mapping.jtm,'E');assert.equal(main.mapping.energization,'R');
+  const data=parseWorks(file,main.name,main.mapping,main.headerRow);
+  assert.equal(data.parsed.length,346);assert.equal(data.excluded,6);
+  assert.equal(data.parsed[0].row,6);assert.equal(data.parsed.at(-1)!.row,351);
+  assert.equal(new Set(data.parsed.map(r=>r.raw.wo)).size,345);
+  assert.deepEqual(data.parsed.filter(r=>r.raw.wo==='260037').map(r=>r.row),[38,39]);
+  assert.equal(data.parsed.filter(r=>r.raw.energization!=='SELESAI DAN NYALA').length,12);
+  assert.equal(data.parsed.filter(r=>['jtr','jtm','trafo50','trafo100','trafo160','trafo250'].every(k=>r.raw[k as keyof typeof r.raw]===0)).length,9);
+  assert.equal(data.parsed[0].raw.startDate,'2026-01-02');
+  assert.equal(data.parsed[0].raw.endDate,'2026-02-01');
+  assert.equal(data.parsed[0].raw.jtm,0.19766666666666666);
+  assert.equal(createHash('sha256').update(readFileSync('../WO 2026.xlsx')).digest('hex'),digest);
+});
+test('real XLS is readable and error values are preserved',()=>{
+  const bytes=readFileSync('../contoh FORM BA STOP .cirebon (1).xls');
+  const book=readBook(bytes);
+  assert.equal(book.SheetNames.length,5);
+  assert.equal(book.Sheets['BASTOP CAB'].F84.w,'#REF!');
+  assert.equal(inspectSheet(book,'BASTOP CAB').name,'BASTOP CAB');
+});
+test('precision, dates, CSV injection, and ambiguous numbers are handled',()=>{
+  assert.equal(formatVolume(.19766666666666666),'0,1977');
+  assert.notEqual(formatVolume(.00000019),'0');
+  assert.equal(validDate('2026-02-30'),false);assert.equal(validDate('2024-02-29'),true);
+  assert.equal(numberValue('1.234,56'),null);assert.equal(numberValue('0,1977'),.1977);
+  assert.equal(csvCell('=HYPERLINK("x")'),'"\'=HYPERLINK(""x"")"');
+  assert.throws(()=>readBook(Buffer.from('not excel')),/bukan workbook/);
+});

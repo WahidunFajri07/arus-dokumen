@@ -1,0 +1,11 @@
+{
+  "name": "mail-merge-workspace",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix app run dev",
+    "build": "npm --prefix app run build",
+    "start": "npm --prefix app run start",
+    "test": "npm --prefix app run test",
+    "typecheck": "npm --prefix app run typecheck"
+  }
+}

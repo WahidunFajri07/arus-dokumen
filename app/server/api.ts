@@ -1,0 +1,369 @@
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import multer from 'multer';
+import helmet from 'helmet';
+import archiver from 'archiver';
+import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
+import type { User, Work, Mode, Profile, Template, RawWork } from '../shared/domain.ts';
+import { allowed, canAccess, validate, workStatus, workLabel, SOURCE_FIELDS, csvCell, validDate,romanMonth,kinds } from '../shared/domain.ts';
+import { db, dataDir, id, now, hash, audit, publicUser, records, getWork, saveWork, profiles, profileFor, templates,templateOptions,templatesFor,saveTemplate,getTemplateById, snapshot, approvalHash, transaction } from './store.ts';
+import { inspectBook, inspectSheet, readBook, commitImport } from './importer.ts';
+import {savedImportProfile} from './import-profiles.ts';
+import {sharedDataPlan} from './shared-data.ts';
+import {applySupplement} from '../shared/supplement-source.ts';
+import {requiredLetterFields} from '../shared/document-fields.ts';
+import { renderPDF, type DocumentSnapshot } from './pdf.ts';
+import { createJob, getJob, jobAllowed, manifest, runJob } from './jobs.ts';
+import { previewDeletion, deleteImportedData } from './deletion.ts';
+import { completeImport } from './enrich.ts';
+import { hiddenHistory, historyPreview, deleteHistory } from './history.ts';
+import {installMasterRoutes} from './master-routes.ts';
+import {installCatalogueRoutes} from './catalogue-routes.ts';
+import {publicTemplate} from './template-catalogue.ts';
+import {usedSequences,scopeFor,sequenceFor,formatNumber} from './sequences.ts';
+
+declare global { namespace Express { interface Request { user: User } } }
+export const app=express();
+app.disable('x-powered-by');
+app.use(helmet({contentSecurityPolicy:false,crossOriginEmbedderPolicy:false}));
+app.use(express.json({limit:'2mb'}));
+const wrap=(fn:(req:Request,res:Response)=>any)=>(req:Request,res:Response,next:NextFunction)=>Promise.resolve().then(()=>fn(req,res)).catch(next);
+const fail=(status:number,message:string)=>Object.assign(new Error(message),{status});
+const requireRole=(role:'admin'|'reviewer'|'operator')=>(req:Request,_res:Response,next:NextFunction)=>allowed(req.user,role)?next():next(fail(403,'Akun tidak memiliki kewenangan untuk aksi ini.'));
+const safeName=(value:string)=>value.replace(/[^a-zA-Z0-9_. -]/g,'_').slice(0,160);
+const modeSchema=z.enum(['paket','pt','stop']);
+function passwordHash(password:string) {const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(password,salt,64).toString('hex');}
+function passwordMatches(password:string,stored:string) {const [salt,digest]=stored.split(':');return timingSafeEqual(scryptSync(password,salt,64),Buffer.from(digest,'hex'));}
+function login(res:Response,user:User) {
+  const token=randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token),user.id,Date.now()+8*3600000);
+  res.cookie('arus_session',token,{httpOnly:true,sameSite:'strict',secure:process.env.ARUS_HTTPS==='1',maxAge:8*3600000,path:'/'});
+  return user;
+}
+function current(req:Request) {
+  const token=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('arus_session='))?.slice(13);
+  if(!token) return;
+  const row=db.prepare('SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token=? AND sessions.expires>?').get(hash(token),Date.now()) as any;
+  return row?publicUser(row):undefined;
+}
+app.use('/api',(req,res,next)=> {
+  res.set('Cache-Control','no-store');
+  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers['x-requested-with']!=='arus') return next(fail(403,'Permintaan harus berasal dari aplikasi.'));
+  if(req.headers.origin) {const origin=new URL(req.headers.origin);if(origin.host!==req.headers.host) return next(fail(403,'Origin permintaan tidak sesuai.'));}
+  next();
+});
+app.get('/api/health',(_req,res)=>res.json({ok:true,service:'arus'}));
+app.get('/api/auth/session',(req,res)=>res.json({user:current(req)||null,needsSetup:!(db.prepare('SELECT id FROM users LIMIT 1').get())}));
+const credentials=z.object({email:z.string().email().max(150),password:z.string().min(10).max(200),name:z.string().trim().min(2).max(80)});
+app.post('/api/auth/setup',wrap((req,res)=> {
+  const input=credentials.parse(req.body);
+  const user:User={id:id(),name:input.name,email:input.email.toLowerCase(),roles:['admin','reviewer','operator'],units:['*']};
+  transaction(()=> {
+    if(db.prepare('SELECT id FROM users LIMIT 1').get()) throw fail(409,'Aplikasi sudah dikonfigurasi. Silakan masuk.');
+    db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(user.id,user.email,user.name,passwordHash(input.password),JSON.stringify(user.roles),JSON.stringify(user.units));
+    audit(user.id,'account.bootstrap',user.id,{combinedRoles:true});
+  });
+  res.json({user:login(res,user)});
+}));
+const loginAttempts=new Map<string,{count:number;until:number}>();
+app.post('/api/auth/login',wrap((req,res)=> {
+  const input=z.object({email:z.string().email(),password:z.string().max(200)}).parse(req.body);
+  const key=req.ip||'local', previous=loginAttempts.get(key);
+  if(previous&&previous.until>Date.now()&&previous.count>=10) throw fail(429,'Terlalu banyak percobaan masuk. Coba kembali dalam 15 menit.');
+  const row=db.prepare('SELECT * FROM users WHERE email=?').get(input.email.toLowerCase()) as any;
+  if(!row||!passwordMatches(input.password,row.password)) {loginAttempts.set(key,{count:previous&&previous.until>Date.now()?previous.count+1:1,until:Date.now()+900000});throw fail(401,'Email atau kata sandi tidak sesuai.');}
+  loginAttempts.delete(key);
+  audit(row.id,'account.login',row.id);
+  res.json({user:login(res,publicUser(row))});
+}));
+app.use('/api',(req,_res,next)=>{const user=current(req);if(!user)return next(fail(401,'Sesi berakhir. Silakan masuk kembali.'));req.user=user;next();});
+app.post('/api/auth/logout',(req,res)=>{const token=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('arus_session='))?.slice(13);if(token)db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token));res.clearCookie('arus_session');res.json({ok:true});});
+function accessibleWork(req:Request,recordId:string) {
+  const work=getWork(recordId);
+  if(!work||!canAccess(req.user,work.raw.ulp)) throw fail(404,'Pekerjaan tidak ditemukan.');
+  return work;
+}
+function recordView(work:Work,all:Work[],mode:Mode) {
+  const profile=profileFor(work);
+  const issues=validate(work,{profile,templates:templatesFor(work),duplicate:all.filter(w=>w.raw.wo===work.raw.wo).length>1,mode});
+  const effective={...work,approval:work.approval?.hash===approvalHash(work,mode)&&work.approval?.mode===mode?work.approval:null};
+  return {...effective,profile,requiredSupplementFields:requiredLetterFields(templatesFor(work),mode),issues,status:workStatus(effective,issues)};
+}
+function noActiveJob(work:Work) {
+  for(const row of db.prepare("SELECT data FROM jobs WHERE status IN ('queued','running')").all() as any[]) {
+    if(JSON.parse(row.data).items.some((i:any)=>i.snapshot.work.id===work.id)) throw fail(409,'Pekerjaan sedang dibuat menjadi dokumen. Tunggu job selesai sebelum mengubah data.');
+  }
+}
+app.get('/api/workspace',wrap((req,res)=> {
+  const mode=modeSchema.parse(req.query.mode??'paket'), globalWorks=records(), all=globalWorks.filter(w=>canAccess(req.user,w.raw.ulp));
+  const jobs=(db.prepare('SELECT id FROM jobs ORDER BY created DESC').all() as any[]).map(r=>getJob(r.id)!).filter(j=>jobAllowed(j,req.user));
+  const hidden=hiddenHistory(req.user);
+  const batches=(db.prepare('SELECT * FROM batches ORDER BY created DESC').all() as any[]).filter(b=>all.some(r=>r.batchId===b.id));
+  res.json({records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:jobs.reduce((sum,j)=>sum+j.completed,0)},jobs:jobs.filter(j=>!hidden.has(j.id)).map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
+}));
+const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
+const deleteTargetSchema=z.discriminatedUnion('type',[
+  z.object({type:z.literal('batch'),batchId:z.string().uuid()}).strict(),
+  z.object({type:z.literal('records'),ids:z.array(z.string().uuid()).min(1).max(1000)}).strict(),
+]);
+app.post('/api/imports/delete-preview',wrap((req,res)=>res.json(previewDeletion(req.user,deleteTargetSchema.parse(req.body)))));
+app.delete('/api/imports/:id',wrap((req,res)=> {
+  const batchId=z.string().uuid().parse(req.params.id);
+  const input=z.object({planHash:z.string().length(64),confirmed:z.literal(true)}).strict().parse(req.body);
+  res.json(deleteImportedData(req.user,{type:'batch',batchId},input.planHash));
+}));
+app.delete('/api/records',wrap((req,res)=> {
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),planHash:z.string().length(64),confirmed:z.literal(true)}).strict().parse(req.body);
+  res.json(deleteImportedData(req.user,{type:'records',ids:input.ids},input.planHash));
+}));
+app.post('/api/imports/inspect',requireRole('operator'),upload.single('file'),wrap((req,res)=> {
+  if(!req.file||!/^.*\.(xlsx|xls)$/i.test(req.file.originalname)) throw fail(400,'Pilih file .xlsx atau .xls.');
+  const details=inspectBook(req.file.buffer), uploadId=id(),filePath=path.join(dataDir,'uploads',uploadId+'.bin');
+  writeFileSync(filePath,req.file.buffer);
+  db.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?)').run(uploadId,req.user.id,safeName(req.file.originalname),hash(req.file.buffer),filePath,now());
+  const sheets=details.sheets.map(s=>({...s,savedProfile:savedImportProfile(req.user.id,s.headers)}));
+  res.json({id:uploadId,name:safeName(req.file.originalname),...details,sheets,repeated:!!db.prepare('SELECT id FROM batches WHERE hash=?').get(hash(req.file.buffer))});
+}));
+app.post('/api/imports/:id/inspect-sheet',requireRole('operator'),wrap((req,res)=>{
+  const input=z.object({sheet:z.string().max(100),headerRow:z.number().int().min(1).optional()}).strict().parse(req.body);
+  const row=db.prepare('SELECT path FROM uploads WHERE id=? AND user_id=?').get(z.string().uuid().parse(req.params.id),req.user.id) as {path:string}|undefined;
+  if(!row||!existsSync(row.path))throw fail(404,'File unggahan tidak ditemukan atau telah kedaluwarsa.');
+  const book=readBook(readFileSync(row.path)),s=inspectSheet(book,input.sheet,input.headerRow);
+  res.json({...s,hidden:!!book.Workbook?.Sheets?.[book.SheetNames.indexOf(s.name)]?.Hidden,savedProfile:savedImportProfile(req.user.id,s.headers)});
+}));
+app.post('/api/imports',requireRole('operator'),wrap((req,res)=> {
+  const input=z.object({uploadId:z.string().uuid(),sheet:z.string().max(100),mapping:z.record(z.string()),headerRow:z.number().int().min(1),includeHidden:z.boolean().optional(),includeCompanions:z.boolean().optional(),profileName:z.string().trim().min(2).max(100).optional()}).parse(req.body);
+  const row=db.prepare('SELECT * FROM uploads WHERE id=? AND user_id=?').get(input.uploadId,req.user.id) as any;
+  if(!row||!existsSync(row.path)) throw fail(404,'File unggahan tidak ditemukan atau telah kedaluwarsa.');
+  const bytes=readFileSync(row.path), book=readBook(bytes);
+  const sheetIndex=book.SheetNames.indexOf(input.sheet);
+  if(book.Workbook?.Sheets?.[sheetIndex]?.Hidden&&!input.includeHidden) throw fail(400,'Konfirmasi pemakaian sheet tersembunyi diperlukan.');
+  res.json(commitImport(req.user,bytes,row.name,input.sheet,input.mapping,input.headerRow,input.includeCompanions??false,input.profileName));
+}));
+app.post('/api/imports/:id/complete',requireRole('operator'),wrap((req,res)=> {
+  const batchId=z.string().uuid().parse(req.params.id);
+  const input=z.object({apply:z.boolean(),planHash:z.string().optional()}).strict().parse(req.body);
+  res.json(completeImport(req.user,batchId,input.apply,input.planHash));
+}));
+app.post('/api/imports/sample',requireRole('operator'),wrap((req,res)=> {
+  if(process.env.ARUS_SAMPLE_ENABLED==='0') throw fail(404,'Data contoh tidak diaktifkan.');
+  const file=path.resolve(process.env.ARUS_SAMPLE_FILE||'../WO 2026.xlsx');
+  if(!existsSync(file))throw fail(404,'File contoh tidak tersedia. Gunakan unggah Excel.');
+  const bytes=readFileSync(file),details=inspectSheet(readBook(bytes),'Sheet1 (2)');
+  if(db.prepare('SELECT id FROM batches WHERE hash=? AND sheet=?').get(hash(bytes),details.name)&&!req.body.confirmRepeat) throw fail(409,'File contoh sudah pernah diimpor. Konfirmasi impor ulang melalui unggah Excel atau gunakan batch yang ada.');
+  const uploadId=id(),filePath=path.join(dataDir,'uploads',uploadId+'.bin');
+  writeFileSync(filePath,bytes);
+  db.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?)').run(uploadId,req.user.id,'WO 2026.xlsx',hash(bytes),filePath,now());
+  res.json(commitImport(req.user,bytes,'WO 2026.xlsx',details.name,details.mapping,details.headerRow));
+}));
+const supplementSchema=z.object(Object.fromEntries(['datePT','dateSTOP','numberPT','numberSTOP','spkFull','supervisorTitle','makerName','makerTitle','party1Name','party1Title','party2Name','party2Title','attachmentReference','correctionReason'].map(k=>[k,z.string().max(800)])) as Record<string,z.ZodString>).strict();
+const assetSchema=z.object({type:z.string().trim().min(1).max(60),state:z.enum(['unknown','present','na']),quantity:z.number().finite().nullable(),unit:z.string().max(20),detail:z.string().max(300),transformers:z.array(z.object({quantity:z.number().finite(),capacity:z.number().finite()})).max(10).optional()}).strict();
+app.post('/api/records/shared-data',requireRole('operator'),wrap((req,res)=>{
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),revisions:z.record(z.number().int()),mode:modeSchema,supplement:supplementSchema.partial(),fillEmptyOnly:z.boolean().default(true),fromProfiles:z.boolean().default(true),apply:z.boolean().default(false),planHash:z.string().optional()}).strict().parse(req.body);
+  res.json(transaction(()=>{
+    const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId));
+    for(const w of works){noActiveJob(w);if(input.revisions[w.id]!==w.revision)throw fail(409,'Data berubah. Muat ulang sebelum memeriksa isian bersama.');}
+    const plan=sharedDataPlan(req.user.id,works,profiles().filter(p=>works.some(w=>w.raw.ulp===p.ulp)),{mode:input.mode,supplement:input.supplement,fillEmptyOnly:input.fillEmptyOnly,fromProfiles:input.fromProfiles});
+    if(input.apply){
+      if(input.planHash!==plan.planHash)throw fail(409,'Data atau master berubah. Periksa kembali pratinjau isian bersama.');
+      for(const change of plan.changes){const w=works.find(w=>w.id===change.id)!;for(const f of change.fields)applySupplement(w,{[f.field]:f.after},f.origin);w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);}
+      audit(req.user.id,'records.shared',input.ids.join(','),{count:plan.count,changes:plan.changes,mode:input.mode});
+    }
+    return {...plan,applied:input.apply};
+  }));
+}));
+app.patch('/api/records/:id',requireRole('operator'),wrap((req,res)=> {
+  const work=accessibleWork(req,String(req.params.id));noActiveJob(work);
+  const input=z.object({revision:z.number().int(),supplement:supplementSchema.partial().optional(),supplementReason:z.string().max(1000).optional(),assets:z.array(assetSchema).min(1).max(30).optional(),assetsConfirmed:z.boolean().optional(),corrections:z.record(z.union([z.string().max(1500),z.number().finite(),z.null()])).optional(),reason:z.string().max(1000).optional()}).strict().parse(req.body);
+  if(input.revision!==work.revision) throw fail(409,'Data berubah di sesi lain. Muat ulang sebelum menyimpan.');
+  if(input.assets&&new Set(input.assets.map(a=>a.type)).size!==input.assets.length)throw fail(400,'Jenis aktiva tidak boleh berulang.');
+  if(input.corrections) {
+    if(!input.reason||input.reason.trim().length<10)throw fail(400,'Koreksi sumber memerlukan alasan minimal 10 karakter.');
+    for(const key of Object.keys(input.corrections))if(!SOURCE_FIELDS.some(([f])=>f===key))throw fail(400,'Field koreksi tidak dikenal.');
+    const raw={...work.raw,...input.corrections} as RawWork;
+    if(!canAccess(req.user,raw.ulp))throw fail(403,'ULP koreksi di luar akses.');
+    work.sourceRaw??=structuredClone(work.raw);work.raw=raw;
+  }
+  const supplementChanges=input.supplement?applySupplement(work,input.supplement):[];
+  if(input.assets)work.assets=input.assets;
+  if(input.assetsConfirmed!==undefined)work.assetsConfirmed=input.assetsConfirmed;
+  work.revision++;work.approval=null;work.submitted=false;work.reviews={};saveWork(work);
+  audit(req.user.id,'record.updated',work.id,{revision:work.revision,fields:Object.keys(input),reason:input.reason,supplementChanges,supplementReason:input.supplementReason});
+  res.json(recordView(work,records(),modeSchema.parse(req.query.mode??'paket')));
+}));
+app.post('/api/records/bulk',requireRole('operator'),wrap((req,res)=> {
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),supplement:supplementSchema.partial(),revisions:z.record(z.number().int()),assetsConfirmed:z.literal(true).optional()}).parse(req.body);
+  const works=[...new Set(input.ids)].map(r=>accessibleWork(req,r));
+  for(const w of works){noActiveJob(w);if(input.revisions[w.id]!==w.revision)throw fail(409,'Salah satu record telah berubah. Muat ulang.');}
+  if(input.assetsConfirmed)for(const w of works){const candidate={...w,assetsConfirmed:true};const issues=validate(candidate,{profile:profileFor(w),templates:templatesFor(w),duplicate:false});if(issues.some(i=>i.severity==='error'&&((i.code==='V-09'&&w.assets.some(a=>a.type===i.field))||(i.code==='V-10'&&['assets','assetVolume','jtm','gardu',...w.assets.map(a=>a.type)].includes(i.field)))))throw fail(400,`Rincian aktiva WO ${w.raw.wo} belum lengkap. Perbaiki sebelum konfirmasi bersama.`);}
+  transaction(()=>{for(const w of works){applySupplement(w,input.supplement);if(input.assetsConfirmed)w.assetsConfirmed=true;w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);}audit(req.user.id,'records.bulk',input.ids.join(','),{count:works.length,fields:Object.keys(input.supplement),assetsConfirmed:input.assetsConfirmed??false});});
+  res.json({count:works.length});
+}));
+app.post('/api/records/:id/review',requireRole('reviewer'),wrap((req,res)=> {
+  const work=accessibleWork(req,String(req.params.id));noActiveJob(work);
+  const input=z.object({code:z.string(),field:z.string(),reason:z.string().trim().min(15).max(1200),mode:modeSchema,revision:z.number().int()}).parse(req.body);
+  if(input.revision!==work.revision)throw fail(409,'Data berubah. Muat ulang.');
+  const issue=recordView(work,records(),input.mode).issues.find(i=>i.code===input.code&&i.field===input.field&&i.severity==='review');
+  if(!issue)throw fail(400,'Temuan pemeriksaan tidak tersedia.');
+  if(input.code==='V-08'&&!work.assets.some(a=>a.state==='present'&&(a.quantity??0)>0))throw fail(400,'Lengkapi aktiva realisasi sebelum menerima volume nol.');
+  work.reviews[input.code+':'+input.field]={reason:input.reason,by:req.user.id,at:now(),fingerprint:issue.fingerprint};
+  work.approval=null;work.submitted=false;work.revision++;saveWork(work);
+  audit(req.user.id,'record.reviewed',work.id,{code:input.code,field:input.field,reason:input.reason});
+  res.json(recordView(work,records(),input.mode));
+}));
+app.post('/api/records/:id/submit',requireRole('operator'),wrap((req,res)=> {
+  const work=accessibleWork(req,String(req.params.id));noActiveJob(work);const mode=modeSchema.parse(req.body.mode);
+  if(req.body.revision!==work.revision)throw fail(409,'Data berubah. Muat ulang.');
+  if(recordView(work,records(),mode).issues.some(i=>i.severity==='error'||(i.severity==='review'&&!i.resolved)))throw fail(400,'Selesaikan validasi dan pemeriksaan sebelum mengajukan.');
+  work.submitted=true;work.approval=null;saveWork(work);audit(req.user.id,'record.submitted',work.id,{mode});res.json({ok:true});
+}));
+app.post('/api/records/:id/approve',requireRole('reviewer'),wrap(async(req,res)=> {
+  const work=accessibleWork(req,String(req.params.id));noActiveJob(work);const mode=modeSchema.parse(req.body.mode);
+  if(req.body.revision!==work.revision)throw fail(409,'Data berubah. Muat ulang.');
+  if(!work.submitted)throw fail(400,'Record belum diajukan oleh Operator.');
+  const view=recordView(work,records(),mode);
+  if(view.issues.some(i=>i.severity==='error'||(i.severity==='review'&&!i.resolved)))throw fail(400,'Record belum memenuhi syarat.');
+  const expectedHash=approvalHash(work,mode);
+  for(const kind of mode==='paket'?['pt','stop'] as const:[mode]) await renderPDF(snapshot(work,mode) as DocumentSnapshot,kind,true);
+  const currentWork=accessibleWork(req,work.id);
+  if(currentWork.revision!==work.revision||approvalHash(currentWork,mode)!==expectedHash)throw fail(409,'Data atau acuan berubah selama pemeriksaan PDF. Muat ulang, periksa, lalu setujui kembali.');
+  work.approval={hash:expectedHash,by:req.user.id,name:req.user.name,at:now(),mode};
+  saveWork(work);audit(req.user.id,'record.approved',work.id,{mode,hash:work.approval.hash,combinedRoles:req.user.roles.includes('operator')});res.json({ok:true});
+}));
+app.post('/api/records/:id/return',requireRole('reviewer'),wrap((req,res)=> {
+  const work=accessibleWork(req,String(req.params.id));noActiveJob(work);
+  const input=z.object({reason:z.string().trim().min(10).max(1000)}).parse(req.body);
+  work.approval=null;work.submitted=false;work.revision++;saveWork(work);audit(req.user.id,'record.returned',work.id,input);res.json({ok:true});
+}));
+app.get('/api/records/:id/preview',wrap(async(req,res)=> {
+  const work=accessibleWork(req,String(req.params.id));const kind=z.enum(['pt','stop']).parse(req.query.kind??'pt');
+  const p=profileFor(work)||{id:'unknown',ulp:String(work.raw.ulp),company:'PT. PLN (PERSERO)',division:'[unit belum diisi]',up3:'[UP3 belum diisi]',office:'',city:'',code:'',organizationKey:'',version:0,confirmed:false,unitsConfirmed:false,validFrom:'',validUntil:''};
+  const bytes=await renderPDF({...snapshot(work,'paket'),profile:p} as DocumentSnapshot,kind,false);
+  res.type('pdf').set('Cache-Control','no-store').send(bytes);
+}));
+app.get('/api/reports/validation',wrap((req,res)=> {
+  const all=records(req.user),mode=modeSchema.parse(req.query.mode??'paket');
+  const lines=[['record_id','sheet','baris','ULP','WO','aturan','tingkat','field','pesan','terselesaikan','alasan']];
+  for(const work of all)for(const issue of recordView(work,all,mode).issues)lines.push([work.id,work.sourceSheet,String(work.sourceRow),String(work.raw.ulp),String(work.raw.wo),issue.code,issue.severity,issue.field,issue.message,String(issue.resolved),issue.decision?.reason??'']);
+  res.type('csv').attachment('laporan-validasi.csv').send('\ufeff'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n'));
+}));
+const profileSchema=z.object({pendingTemplateSource:z.object({id:z.string().min(1).max(100),version:z.number().int()}).strict().optional(),expectedVersion:z.number().int().optional(),ulp:z.string().min(2).max(100),company:z.string().trim().min(2).max(120),division:z.string().trim().min(2).max(120),up3:z.string().trim().min(2).max(120),office:z.string().max(180),city:z.string().max(80),code:z.string().max(20),organizationKey:z.string().min(2).max(100),confirmed:z.boolean(),unitsConfirmed:z.boolean(),validFrom:z.string().max(10),validUntil:z.string().max(10),officials:z.array(z.object({name:z.string().trim().min(2).max(100),title:z.string().trim().min(2).max(150),role:z.enum(['maker','party1','party2']),validFrom:z.string(),validUntil:z.string()})).max(100).optional()}).strict();
+function invalidateMaster(ulp?:string) {for(const w of records())if(!ulp||w.raw.ulp===ulp){noActiveJob(w);w.approval=null;w.submitted=false;w.reviews={};w.revision++;saveWork(w);}}
+app.put('/api/profiles/:id',requireRole('admin'),wrap((req,res)=> {
+  const p=profiles().find(p=>p.id===String(req.params.id));if(!p||!canAccess(req.user,p.ulp))throw fail(404,'Profil tidak ditemukan.');
+  const {expectedVersion,pendingTemplateSource,...input}=profileSchema.parse(req.body);
+  if(pendingTemplateSource){const source=getTemplateById(pendingTemplateSource.id);if(!source||!source.active||source.deleted||source.version!==pendingTemplateSource.version)throw fail(409,'Template sumber usulan profil berubah atau tidak aktif. Muat ulang usulan sebelum menyimpan.');}
+  if(expectedVersion!==undefined&&expectedVersion!==p.version)throw fail(409,'Profil berubah. Buka ulang profil sebelum menyimpan.');
+  if(input.ulp!==p.ulp)throw fail(400,'ULP profil tidak dapat diubah.');
+  if(input.confirmed&&(!allowed(req.user,'reviewer')||!input.office.trim()||!input.code.trim()||!input.city.trim()||!validDate(input.validFrom)||!validDate(input.validUntil)||input.validFrom>input.validUntil))throw fail(400,'Pengesahan memerlukan peran Pemeriksa, kantor, kota, kode ULP, dan periode berlaku lengkap.');
+  if(input.officials?.some(o=>!validDate(o.validFrom)||!validDate(o.validUntil)||o.validFrom>o.validUntil))throw fail(400,'Periode penugasan pejabat tidak valid.');
+  const next:Profile={...p,...input,version:p.version+1};
+  transaction(()=>{invalidateMaster(p.ulp);db.prepare('UPDATE profiles SET data=? WHERE id=?').run(JSON.stringify(next),p.id);audit(req.user.id,'profile.versioned',p.id,{before:p,after:next,sourceTemplate:pendingTemplateSource});});
+  res.json(next);
+}));
+app.put('/api/templates/:kind',requireRole('admin'),requireRole('reviewer'),wrap((req,res)=> {
+  const kind=z.enum(['pt','stop']).parse(req.params.kind);
+  const input=z.object({title:z.string().trim().min(10).max(180),active:z.boolean(),expectedVersion:z.number().int().optional()}).strict().parse(req.body);
+  const previous=templates().find(t=>t.kind===kind)!;
+  if(previous.deleted)throw fail(404,'Template sudah dihapus. Tambahkan template baru melalui unggahan.');
+  if(input.expectedVersion!==undefined&&input.expectedVersion!==previous.version)throw fail(409,'Template berubah. Buka kembali sebelum menyimpan.');
+  const next:Template={...previous,kind,title:input.title,active:input.active,version:previous.version+1,approvedBy:req.user.id,approvedAt:now()};
+  transaction(()=>{invalidateMaster();saveTemplate(next,true);audit(req.user.id,'template.versioned',kind,{before:previous,after:next});});res.json(publicTemplate(next,req.user));
+}));
+app.post('/api/jobs/history-preview',wrap((req,res)=> {
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000)}).strict().parse(req.body);
+  res.json(historyPreview(req.user,input.ids));
+}));
+app.delete('/api/jobs/history',wrap((req,res)=> {
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),planHash:z.string().length(64),confirmed:z.literal(true)}).strict().parse(req.body);
+  res.json(deleteHistory(req.user,input.ids,input.planHash));
+}));
+app.post('/api/jobs',requireRole('reviewer'),wrap((req,res)=> {
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),mode:modeSchema}).parse(req.body);
+  res.json(createJob(req.user,[...new Set(input.ids)].map(r=>accessibleWork(req,r)),input.mode));
+}));
+app.post('/api/jobs/:id/retry',requireRole('reviewer'),wrap((req,res)=> {const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');if(!['failed','partial_failed'].includes(job.status))throw fail(400,'Hanya job gagal yang dapat diulang.');db.prepare('DELETE FROM job_history_hidden WHERE user_id=? AND job_id=?').run(req.user.id,job.id);runJob(job.id);audit(req.user.id,'job.retry',job.id);res.json({ok:true});}));
+app.get('/api/jobs/:id',wrap((req,res)=> {const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');const artifacts=db.prepare('SELECT id,record_id,kind,name FROM artifacts WHERE job_id=?').all(job.id);res.json({...job,artifacts});}));
+app.get('/api/jobs/:id/download',wrap((req,res)=> {
+  const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');
+  if(['queued','running'].includes(job.status))throw fail(409,'Job masih berjalan.');
+  const successfulIds=job.items.filter(i=>i.status==='succeeded').map(i=>i.snapshot.work.id);
+  if((db.prepare('SELECT record_id,path FROM artifacts WHERE job_id=?').all(job.id) as any[]).some(a=>successfulIds.includes(a.record_id)&&!existsSync(a.path)))throw fail(410,'Sebagian file telah melewati masa simpan. ZIP lengkap tidak tersedia; metadata tetap ada di riwayat.');
+  res.attachment(`BA_${job.id.slice(0,8)}_${job.status==='succeeded'?'lengkap':'hasil-berhasil'}.zip`);
+  const zip=archiver('zip',{zlib:{level:6}});zip.on('error',e=>res.destroy(e));zip.pipe(res);
+  zip.append(manifest(job),{name:'manifest.csv'});
+  for(const item of job.items.filter(i=>i.status==='succeeded')) {
+    const w=item.snapshot.work;
+    for(const artifact of db.prepare('SELECT * FROM artifacts WHERE job_id=? AND record_id=?').all(job.id,w.id) as any[]) if(existsSync(artifact.path))zip.file(artifact.path,{name:`${w.raw.wo}_${w.id.slice(0,8)}/${artifact.name}`});
+  }
+  audit(req.user.id,'job.downloaded',job.id);void zip.finalize();
+}));
+app.get('/api/files/:id',wrap((req,res)=> {
+  const row=db.prepare('SELECT * FROM artifacts WHERE id=?').get(String(req.params.id)) as any;
+  if(!row)throw fail(404,'File tidak ditemukan.');
+  const job=getJob(row.job_id);if(!job||!jobAllowed(job,req.user))throw fail(404,'File tidak ditemukan.');
+  if(!existsSync(row.path))throw fail(410,'File melewati masa simpan; metadata tetap tersedia.');
+  audit(req.user.id,'document.downloaded',row.id);res.type('pdf').attachment(row.name).sendFile(row.path);
+}));
+const userSchema=z.object({name:z.string().trim().min(2).max(80),email:z.string().email().max(150),password:z.string().min(10).max(200),roles:z.array(z.enum(['operator','reviewer','admin'])).min(1),units:z.array(z.string().min(1)).min(1)});
+app.get('/api/admin/users',requireRole('admin'),wrap((_req,res)=>res.json((db.prepare('SELECT * FROM users ORDER BY name').all() as any[]).map(publicUser))));
+app.post('/api/admin/users',requireRole('admin'),wrap((req,res)=> {const input=userSchema.parse(req.body),userId=id();db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(userId,input.email.toLowerCase(),input.name,passwordHash(input.password),JSON.stringify(input.roles),JSON.stringify(input.units));audit(req.user.id,'account.created',userId,{roles:input.roles,units:input.units});res.json({id:userId});}));
+app.put('/api/admin/users/:id',requireRole('admin'),wrap((req,res)=> {
+  const input=z.object({name:z.string().trim().min(2).max(80),roles:z.array(z.enum(['operator','reviewer','admin'])).min(1),units:z.array(z.string().min(1)).min(1),password:z.string().min(10).max(200).optional()}).strict().parse(req.body);
+  const target=db.prepare('SELECT * FROM users WHERE id=?').get(String(req.params.id)) as any;
+  if(!target)throw fail(404,'Pengguna tidak ditemukan.');
+  if(target.id===req.user.id&&!input.roles.includes('admin'))throw fail(400,'Admin tidak dapat menghapus peran Admin dari akunnya sendiri.');
+  transaction(()=>{db.prepare('UPDATE users SET name=?,roles=?,units=?,password=? WHERE id=?').run(input.name,JSON.stringify(input.roles),JSON.stringify(input.units),input.password?passwordHash(input.password):target.password,target.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);audit(req.user.id,'account.access_updated',target.id,{roles:input.roles,units:input.units,passwordReset:!!input.password});});res.json({ok:true});
+}));
+app.get('/api/admin/audit',requireRole('admin'),wrap((_req,res)=>res.json(db.prepare('SELECT audit.*,users.name AS actor_name FROM audit LEFT JOIN users ON users.id=audit.actor ORDER BY audit.created DESC LIMIT 150').all())));
+app.put('/api/admin/settings',requireRole('admin'),wrap((req,res)=> {const input=z.object({files:z.number().int().min(1).max(3650),audit:z.number().int().min(365).max(3650)}).strict().parse(req.body);db.prepare("UPDATE settings SET value=? WHERE key='retention'").run(JSON.stringify(input));audit(req.user.id,'settings.updated','retention',input);res.json(input);}));
+app.put('/api/admin/numbering',requireRole('admin'),requireRole('reviewer'),wrap((req,res)=> {
+  const input=z.object({pt:z.string().min(10).max(180),stop:z.string().min(10).max(180),width:z.number().int().min(1).max(8),confirmed:z.boolean()}).strict().parse(req.body);
+  for(const pattern of [input.pt,input.stop])if(!pattern.includes('{seq}')||!pattern.includes('{code}')||!pattern.includes('{year}')||!pattern.includes('{month}')||/\{(?!seq\}|code\}|year\}|month\})/.test(pattern))throw fail(400,'Pola harus memuat {seq}, {code}, {month}, {year}; token lain tidak didukung.');
+  db.prepare("UPDATE settings SET value=? WHERE key='numbering'").run(JSON.stringify(input));audit(req.user.id,'numbering.updated','workspace',input);res.json(input);
+}));
+app.post('/api/records/number-plan',requireRole('operator'),wrap((req,res)=> {
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),mode:modeSchema,strategy:z.enum(['continue','manual','excel']).default('manual'),startPT:z.number().int().min(1).max(99999999).default(1),startSTOP:z.number().int().min(1).max(99999999).default(1),apply:z.boolean(),planHash:z.string().optional()}).strict().parse(req.body);
+  const policy=JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value);
+  if(input.strategy!=='excel'&&!policy.confirmed)throw fail(400,'Pola nomor belum disahkan di Pengaturan. Nomor lengkap juga dapat diisi manual per surat.');
+  const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId)),registry=usedSequences(),used=registry.sequences,counters=new Map<string,number>(),unique=new Set<string>();
+  const items=works.map(w=> {
+    noActiveJob(w);const p=profileFor(w);if(!p?.confirmed||!p.code)throw fail(400,`Profil/kode ULP ${w.raw.ulp} belum disahkan.`);
+    const item={id:w.id,wo:w.raw.wo,revision:w.revision,ulp:String(w.raw.ulp),numbering:{...w.numbering},attachmentReference:w.supplement.attachmentReference,numberPT:w.supplement.numberPT,numberSTOP:w.supplement.numberSTOP};
+    for(const kind of kinds(input.mode)) {
+      const date=kind==='pt'?w.supplement.datePT:w.supplement.dateSTOP;
+      if(!validDate(date))throw fail(400,`Tanggal BA ${kind} WO ${w.raw.wo} belum diisi dengan benar.`);
+      const scope=scopeFor(w,kind),taken=used.get(scope)||new Set<number>();
+      if(input.strategy==='continue'&&registry.unknown.has(scope))throw fail(409,'Nomor lama pada kelompok ini belum memiliki urutan yang dapat dibaca. Pilih Tentukan nomor awal setelah memeriksa arsip.');
+      if(!counters.has(scope))counters.set(scope,input.strategy==='continue'?Math.max(0,...taken)+1:kind==='pt'?input.startPT:input.startSTOP);
+      const sequence=counters.get(scope)!;if(sequence>99999999)throw fail(400,'Nomor urut melebihi batas.');
+      const number=input.strategy==='excel'?(kind==='pt'?w.supplement.numberPT:w.supplement.numberSTOP):formatNumber(policy,w,kind,sequence);
+      if(!number.trim())throw fail(400,`Nomor ${kind.toUpperCase()} WO ${w.raw.wo} belum tersedia. Isi dari Excel atau pilih cara penomoran lain.`);
+      const seq=input.strategy==='excel'?sequenceFor(w,kind,number):sequence;if(seq!==null&&taken.has(seq))throw fail(409,`Nomor urut ${seq} untuk ${w.raw.ulp}, ${kind.toUpperCase()}, tahun ${date.slice(0,4)} sudah digunakan. Ubah nomor awal.`);
+      const key=JSON.stringify([p.organizationKey,kind,number]);
+      if(unique.has(key)||db.prepare('SELECT id FROM reservations WHERE organization=? AND kind=? AND number=?').get(p.organizationKey,kind,number))throw fail(409,`Nomor ${number} sudah digunakan/berulang. Ubah nomor urut awal.`);
+      unique.add(key);if(seq!==null){taken.add(seq);used.set(scope,taken);item.numbering[kind]={number,sequence:seq};}else delete item.numbering[kind];counters.set(scope,sequence+1);
+      if(kind==='pt')item.numberPT=number;else item.numberSTOP=number;
+    }
+    if(item.attachmentReference===w.supplement.numberPT)item.attachmentReference=item.numberPT;
+    return item;
+  });
+  const planHash=hash(JSON.stringify({items,policy,strategy:input.strategy,profiles:works.map(w=>profileFor(w)?.version)}));
+  if(input.apply) {
+    if(input.planHash!==planHash)throw fail(409,'Data, nomor tersedia, atau pola nomor berubah. Periksa usulan nomor kembali.');
+    transaction(()=>{for(const [index,w] of works.entries()){applySupplement(w,{numberPT:items[index].numberPT,numberSTOP:items[index].numberSTOP,attachmentReference:items[index].attachmentReference},{kind:'numbering',label:'Penomoran surat'});w.numbering=items[index].numbering;w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);}audit(req.user.id,'records.numbered',works.map(w=>w.id).join(','),{mode:input.mode,strategy:input.strategy,policy});});
+  }
+  res.json({items,hash:planHash,applied:input.apply,strategy:input.strategy});
+}));
+installMasterRoutes(app,invalidateMaster);
+installCatalogueRoutes(app,{invalidate:invalidateMaster,work:accessibleWork,noActive:noActiveJob});
+app.use('/api',(_req,_res,next)=>next(fail(404,'Endpoint tidak ditemukan.')));
+app.use((error:any,_req:Request,res:Response,_next:NextFunction)=> {
+  if(res.headersSent)return;
+  const status=error instanceof z.ZodError?400:error.code==='LIMIT_FILE_SIZE'?413:error.status||400;
+  const message=error instanceof z.ZodError?error.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; '):error.code==='LIMIT_FILE_SIZE'?'Ukuran file melebihi 20 MB.':error.message?.includes('UNIQUE constraint failed: users.email')?'Email sudah digunakan.':error.message||'Permintaan tidak dapat diproses.';
+  res.status(status).json({error:message});
+});
