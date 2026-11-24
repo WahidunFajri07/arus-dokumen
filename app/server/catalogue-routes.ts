@@ -8,6 +8,8 @@ import {editableTemplate} from './template-editor.ts';
 import {renderPDF} from './pdf.ts';
 import {sampleSnapshot} from './master-samples.ts';
 import {templateProblems} from '../shared/templates.ts';
+import {ciriDateAndNumber,usesCiriSource} from '../shared/ciri-fix.ts';
+import {applySupplement} from '../shared/supplement-source.ts';
 const fail=(status:number,message:string)=>Object.assign(new Error(message),{status});
 const wrap=(fn:(req:Request,res:Response)=>any)=>(req:Request,res:Response,next:NextFunction)=>Promise.resolve().then(()=>fn(req,res)).catch(next);
 const admin=(req:Request,_res:Response,next:NextFunction)=>allowed(req.user,'admin')?next():next(fail(403,'Hanya Admin yang dapat mengelola template.'));
@@ -34,6 +36,17 @@ export function installCatalogueRoutes(app:Express,hooks:Hooks){
   const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),mode:z.enum(['paket','pt','stop']),selection:z.object({pt:z.string().min(1).max(100).optional(),stop:z.string().min(1).max(100).optional()}).strict(),revisions:z.record(z.number().int())}).strict().parse(req.body);
   const count=transaction(()=>{const works=[...new Set(input.ids)].map(id=>hooks.work(req,id));for(const work of works){hooks.noActive(work);if(work.revision!==input.revisions[work.id])throw fail(409,'Data pekerjaan berubah. Muat ulang dan pilih template kembali.');}
    for(const kind of kinds(input.mode)){const chosen=input.selection[kind],t=chosen?getTemplateById(chosen):undefined;if(!t||!t.active||t.deleted||t.kind!==kind)throw fail(409,`Pilih template ${kind.toUpperCase()} yang aktif.`);}
-   for(const work of works){work.templateSelection={...work.templateSelection};for(const kind of kinds(input.mode))work.templateSelection[kind]=input.selection[kind];work.revision++;work.approval=null;work.submitted=false;work.reviews={};saveWork(work);}audit(req.user.id,'records.templates_selected',works.map(w=>w.id).join(','),{mode:input.mode,selection:input.selection});return works.length;});res.json({count});
+   for(const work of works){
+    work.templateSelection={...work.templateSelection};
+    for(const kind of kinds(input.mode)){
+     work.templateSelection[kind]=input.selection[kind];
+     if(usesCiriSource(work,kind)){
+      applySupplement(work,ciriDateAndNumber(work,kind));
+      delete work.numbering?.[kind];
+     }
+    }
+    work.revision++;work.approval=null;work.submitted=false;work.reviews={};saveWork(work);
+   }
+   audit(req.user.id,'records.templates_selected',works.map(w=>w.id).join(','),{mode:input.mode,selection:input.selection});return works.length;});res.json({count});
  }));
 }

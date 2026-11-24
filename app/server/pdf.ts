@@ -4,7 +4,8 @@ import type { Work, Profile, Template, Kind } from '../shared/domain.ts';
 import { dateLabel, formatVolume, text, validDate } from '../shared/domain.ts';
 import {templateProblems} from '../shared/templates.ts';
 import {mergeValues} from './merge-values.ts';
-import {unresolvedAssetTypes,needsNetworkChoice,needsGarduChoice,relevantAssetTypes} from '../shared/asset-scope.ts';
+import {assetConfirmationProblems,relevantAssetTypes} from '../shared/asset-scope.ts';
+import {usesCiriSource} from '../shared/ciri-fix.ts';
 import {unrepresentedAssets} from '../shared/template-fit.ts';
 import {templateFields} from '../shared/document-fields.ts';
 
@@ -29,7 +30,7 @@ function dateProse(date:string) {
 export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=false): Promise<Buffer> {
   const {work, profile,templates}=snapshot, s=work.supplement;
   const chosen=templates.find(t=>t.kind===kind);
-  if(final&&(!work.assetsConfirmed||unresolvedAssetTypes(work).length||needsNetworkChoice(work.raw,work.assets)||needsGarduChoice(work.raw,work.assets)||!work.assets.some(a=>a.state==='present'&&(a.quantity??0)>0)))throw new Error('V-15: Daftar aktiva relevan belum lengkap atau belum dikonfirmasi.');
+  if(final&&(!work.assetsConfirmed||assetConfirmationProblems(work,usesCiriSource(work,kind,chosen)).length))throw new Error('V-15: Daftar aktiva relevan belum lengkap atau belum dikonfirmasi.');
   if(final&&unrepresentedAssets(work,chosen,kind).length)throw new Error('V-15: Template belum menampilkan seluruh aktiva terpasang.');
   const fallback=(v:unknown)=>text(v)||'[belum diisi]';
   const doc=new PDFDocument({size:'A4',margins:{top:38,bottom:38,left:45,right:45},bufferPages:true,info:{Title:kind==='pt'?'BA Pemasukan Tegangan':'BA STOP',Author:profile.company,Subject:`WO ${work.raw.wo} | ${work.id} | ${work.sourceSheet}:${work.sourceRow}`,Keywords:`template-v${templates.find(t=>t.kind===kind)?.version??1}`}});

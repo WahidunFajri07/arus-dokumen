@@ -5,6 +5,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Profile, Template, User, Work } from '../shared/domain.ts';
 import { canAccess, UNITS } from '../shared/domain.ts';
 import {ORIGINAL_LAYOUTS} from '../shared/original-layouts.ts';
+import {CIRI_LAYOUTS} from '../shared/ciri-layouts.ts';
+import {CIRI_FIX,CIRI_TEMPLATE_IDS,clearCiriTitlesFromNames} from '../shared/ciri-fix.ts';
 
 export const dataDir = path.resolve(process.env.ARUS_DATA_DIR || 'data');
 mkdirSync(dataDir, { recursive: true });
@@ -39,7 +41,10 @@ export function records(user?: User): Work[] {
   return (db.prepare('SELECT data FROM records ORDER BY rowid').all() as any[]).map(r=>JSON.parse(r.data) as Work).filter(r=>!user || canAccess(user,r.raw.ulp));
 }
 export function getWork(recordId: string): Work | undefined { const row=db.prepare('SELECT data FROM records WHERE id=?').get(recordId) as any; return row ? JSON.parse(row.data) : undefined; }
-export function saveWork(work: Work) { db.prepare('INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET ulp=excluded.ulp,data=excluded.data').run(work.id,work.batchId,String(work.raw.ulp),JSON.stringify(work)); }
+export function saveWork(work: Work) {
+  clearCiriTitlesFromNames(work);
+  db.prepare('INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET ulp=excluded.ulp,data=excluded.data').run(work.id,work.batchId,String(work.raw.ulp),JSON.stringify(work));
+}
 export function profiles(): Profile[] { return (db.prepare('SELECT data FROM profiles').all() as any[]).map(r=>JSON.parse(r.data)); }
 export function templates(): Template[] { return (db.prepare('SELECT data FROM templates ORDER BY kind').all() as any[]).map(r=>JSON.parse(r.data)); }
 export function templateOptions():Template[] {const all=new Map((db.prepare('SELECT data FROM template_library ORDER BY rowid DESC').all() as any[]).map(r=>{const t=JSON.parse(r.data) as Template;return [t.id!,t] as const;}));for(const t of templates())all.set(t.id||'default-'+t.kind,{...t,id:t.id||'default-'+t.kind});return [...all.values()];}
@@ -62,5 +67,21 @@ for (const t of [{kind:'pt',title:'BERITA ACARA PEMASUKKAN TEGANGAN',version:1,a
 for(const t of templates()){const next={...t,id:t.id||'default-'+t.kind};db.prepare('UPDATE templates SET data=? WHERE kind=?').run(JSON.stringify(next),next.kind);db.prepare('INSERT OR IGNORE INTO template_library VALUES(?,?,?)').run(next.id,next.kind,JSON.stringify(next));}
 // New source formats are separate inactive variants. Tombstones and existing choices stay intact.
 for(const kind of ['pt','stop'] as const){const layout=ORIGINAL_LAYOUTS[kind],template:Template={id:'asli-bastop-cab-'+kind+'-v1',kind,title:layout.rows[4].cells[0].text,version:1,active:false,layout};db.prepare('INSERT OR IGNORE INTO template_library VALUES(?,?,?)').run(template.id!,kind,JSON.stringify(template));const row=db.prepare('SELECT data FROM template_library WHERE id=?').get(template.id!) as {data:string};const stored=JSON.parse(row.data) as Template;if(stored.version===1&&!stored.active&&!stored.deleted&&!stored.approvedAt&&stored.layout?.sourceHash===layout.sourceHash)db.prepare('UPDATE template_library SET data=? WHERE id=?').run(JSON.stringify(template),template.id!);}
+transaction(()=>{
+  for(const kind of ['pt','stop'] as const){
+    const id=CIRI_TEMPLATE_IDS[kind],layout=CIRI_LAYOUTS[kind],stored=getTemplateById(id);
+    if(!stored)saveTemplate({id,kind,title:CIRI_FIX,version:1,active:true,layout});
+    else if(!stored.deleted&&!stored.approvedAt&&stored.layout?.format==='builtin'&&stored.layout.sourceName===layout.sourceName&&JSON.stringify(stored.layout)!==JSON.stringify(layout)){
+      saveTemplate({...stored,version:nextTemplateVersion(kind),layout});
+    }
+  }
+  const ciriRecords=db.prepare("SELECT data FROM records WHERE json_extract(data,'$.sourceFormat')=?").all(CIRI_FIX) as {data:string}[];
+  for(const {data} of ciriRecords){
+    const work=JSON.parse(data) as Work;
+    if(!clearCiriTitlesFromNames(work))continue;
+    work.revision++;work.submitted=false;work.approval=null;work.reviews={};
+    saveWork(work);
+  }
+});
 db.prepare('INSERT OR IGNORE INTO settings VALUES(?,?)').run('retention',JSON.stringify({files:90,audit:365}));
 db.prepare('INSERT OR IGNORE INTO settings VALUES(?,?)').run('numbering',JSON.stringify({pt:'{seq}.BA.PT/ULP-{code}/{month}/{year}',stop:'{seq}.BA.STOP/ULP-{code}/{month}/{year}',width:3,confirmed:false}));

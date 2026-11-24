@@ -20,6 +20,7 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   await page.getByRole('checkbox',{name:`Pilih WO DUMMY-WO-${token}-001 baris 6`,exact:true}).check();
   await expect(page.getByRole('navigation',{name:'Langkah pembuatan dokumen'}).getByRole('button',{name:/Lengkapi isian/})).toHaveAttribute('aria-current','step');
   await page.getByRole('button',{name:'Atur profil / template',exact:true}).click();
+  await page.getByRole('region',{name:'Daftar perbaikan'}).getByRole('button',{name:'Atur profil ULP CIREBON KOTA'}).first().click();
   await expect(page.getByRole('dialog',{name:'Profil ULP CIREBON KOTA',exact:true})).toBeVisible();
   await page.getByLabel('Nama kantor / tempat BA',{exact:true}).fill('KANTOR DUMMY UJI ALUR');
   await page.getByLabel('Kode ULP resmi',{exact:true}).fill('CIKO-UJI');
@@ -30,12 +31,14 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   // Active templates are shared configuration; configure missing templates through the guided link.
   for(let i=0;i<2;i++){
     const response=await page.request.get('/api/workspace');const ws=await response.json();if(ws.templates.every((t:any)=>t.active))break;
-    await page.getByRole('button',{name:'Atur profil / template',exact:true}).click();await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button',{name:'Atur profil / template',exact:true}).click();
+    await page.getByRole('region',{name:'Daftar perbaikan'}).getByRole('button',{name:/Atur template BA/}).first().click();
+    await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('checkbox',{name:/Saya mengesahkan format A4/}).check();await page.getByRole('button',{name:'Simpan versi baru',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await page.getByRole('button',{name:'Kembali ke pekerjaan',exact:true}).click();
   }
   await page.getByRole('button',{name:'Periksa semua aktiva terpilih',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Periksa aktiva pekerjaan terpilih',exact:true})).toBeVisible();
-  await page.getByRole('checkbox',{name:/Saya telah memeriksa seluruh rincian di atas/}).check();
+  await page.getByRole('checkbox',{name:/Saya telah memeriksa jenis, volume/}).check();
   await page.getByRole('button',{name:'Konfirmasi aktiva 1 pekerjaan',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
   expect((await page.request.put('/api/admin/numbering',{headers:{'X-Requested-With':'arus'},data:{pt:'{seq}.BA.PT/ULP-{code}/{month}/{year}',stop:'{seq}.BA.STOP/ULP-{code}/{month}/{year}',width:3,confirmed:true}})).status()).toBe(200);
   await page.getByRole('button',{name:'Atur nomor surat',exact:true}).click();

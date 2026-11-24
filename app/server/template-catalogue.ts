@@ -1,11 +1,12 @@
 import type {Template,User,Kind} from '../shared/domain.ts';
 import {db,templates,templateOptions,saveTemplate,nextTemplateVersion,now,audit} from './store.ts';
 import {suggestionsForTemplate} from './template-profile-source.ts';
+import {isCiriTemplate} from '../shared/ciri-fix.ts';
 export function setTemplateAvailability(previous:Template,active:boolean,user:User,deleted=false){
  const version=nextTemplateVersion(previous.kind),next:Template={...previous,active,version,...(deleted?{deleted:true,deletedAt:now()}:{})};
- saveTemplate(next,active);
+ saveTemplate(next,active&&!isCiriTemplate(next));
  if(!active&&templates().find(t=>t.kind===previous.kind)?.id===previous.id){
-  const fallback=templateOptions().filter(t=>t.kind===previous.kind&&t.id!==previous.id&&t.active&&!t.deleted).sort((a,b)=>b.version-a.version)[0];
+  const fallback=templateOptions().filter(t=>t.kind===previous.kind&&t.id!==previous.id&&t.active&&!t.deleted&&!isCiriTemplate(t)).sort((a,b)=>b.version-a.version)[0];
   if(fallback)saveTemplate({...fallback,version},true);
  }
  audit(user.id,deleted?'template.deleted':active?'template.enabled':'template.disabled',previous.id!,{kind:previous.kind,beforeVersion:previous.version,version,documentsPreserved:true,numbersPreserved:true});return next;

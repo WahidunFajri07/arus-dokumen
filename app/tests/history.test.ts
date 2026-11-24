@@ -43,7 +43,7 @@ test('history deletion is personal, persistent, atomic, authorized and preserves
   assert((await ok('/workspace','GET',undefined,viewerCookie)).jobs.some((j:any)=>j.id===finished.id));
   assert(db.prepare('SELECT id FROM jobs WHERE id=?').get(finished.id));assert(db.prepare('SELECT id FROM reservations WHERE id=?').get(reservationId));assert(existsSync(artifactPath));
   assert.equal((await fetch(base+'/files/'+artifactId,{headers:{Cookie:cookie}})).status,200);
-  const recordPlan=await ok('/imports/delete-preview','POST',{type:'records',ids:[works[0].id]});assert.equal(recordPlan.canDelete,false);
+  const recordPlan=await ok('/imports/delete-preview','POST',{type:'records',ids:[works[0].id]});assert.equal(recordPlan.canDelete,true);assert.equal(recordPlan.needsValidation,true);
   const again=await ok('/jobs/history','DELETE',{ids:[finished.id],planHash:plan.planHash,confirmed:true});assert.equal(again.count,0);
   const stale=await ok('/jobs/history-preview','POST',{ids:[failed.id]});failed.completed=1;db.prepare('UPDATE jobs SET data=? WHERE id=?').run(JSON.stringify(failed),failed.id);
   assert.equal((await request('/jobs/history','DELETE',{ids:[failed.id],planHash:stale.planHash,confirmed:true})).response.status,409);

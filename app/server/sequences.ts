@@ -1,8 +1,10 @@
 import type {Work,Kind} from '../shared/domain.ts';
 import {romanMonth,validDate} from '../shared/domain.ts';
 import {db,profileFor} from './store.ts';
+import {CIRI_ORGANIZATION_KEY,usesCiriSource} from '../shared/ciri-fix.ts';
 export type NumberPolicy={pt:string;stop:string;width:number;confirmed:boolean};
-export function scopeFor(work:Work,kind:Kind) {const p=profileFor(work);const date=kind==='pt'?work.supplement.datePT:work.supplement.dateSTOP;return JSON.stringify([p?.organizationKey,String(work.raw.ulp),kind,date.slice(0,4)]);}
+export function numberOrganization(work:Work,kind:Kind) {return usesCiriSource(work,kind)?CIRI_ORGANIZATION_KEY:profileFor(work)?.organizationKey;}
+export function scopeFor(work:Work,kind:Kind) {const date=kind==='pt'?work.supplement.datePT:work.supplement.dateSTOP;return JSON.stringify([numberOrganization(work,kind),String(work.raw.ulp),kind,date.slice(0,4)]);}
 export function sequenceOf(number:string):number|null {const match=number.match(/^(\d+)(?=[.\-/])/);return match?Number(match[1]):null;}
 export function sequenceFor(work:Work,kind:Kind,number:string) {const saved=work.numbering?.[kind];return saved?.number===number?saved.sequence:sequenceOf(number);}
 export function usedSequences() {
@@ -12,7 +14,7 @@ export function usedSequences() {
   const item=jobs.get(r.job_id)?.items.find((i:any)=>i.snapshot.work.id===r.record_id);if(!item)continue;
   const w=item.snapshot.work,p=item.snapshot.profile,date=r.kind==='pt'?w.supplement.datePT:w.supplement.dateSTOP;
   const seq=sequenceFor(w,r.kind,r.number);if(!validDate(date))continue;
-  const key=JSON.stringify([p?.organizationKey??r.organization,String(w.raw.ulp),r.kind,date.slice(0,4)]);
+  const key=JSON.stringify([usesCiriSource(w,r.kind)?r.organization:p?.organizationKey??r.organization,String(w.raw.ulp),r.kind,date.slice(0,4)]);
   if(seq===null){unknown.add(key);continue;}
   if(!result.has(key))result.set(key,new Set());result.get(key)!.add(seq);
  }

@@ -3,10 +3,12 @@ import type { RawWork, User, Work, Supplement } from '../shared/domain.ts';
 import {IMPORT_FIELDS,SUPPLEMENT_FIELDS,suggestMapping,mappingProblems,headerMatches} from '../shared/import-mapping.ts';
 import type {ImportMapping} from '../shared/import-mapping.ts';
 import { SOURCE_FIELDS, emptyAssets, emptySupplement, text, canAccess } from '../shared/domain.ts';
-import { db, id, now, hash, saveWork, transaction, audit } from './store.ts';
+import { db, id, now, hash, saveWork, transaction, audit, templateOptions } from './store.ts';
 import { companionSummary, completeFromCompanions } from './companions.ts';
 import {saveImportProfile} from './import-profiles.ts';
 import {initialSupplementSources,applySupplement} from '../shared/supplement-source.ts';
+import {applyCiriWorkbook,ciriDetails,ciriInput} from './ciri-workbook.ts';
+import {CIRI_FIX,ciriImportMapping,isCiriTemplate} from '../shared/ciri-fix.ts';
 
 export function readBook(buffer: Buffer,cellStyles=false) {
   if (buffer.length > 20 * 1024 * 1024) throw new Error('Ukuran file melebihi 20 MB.');
@@ -51,20 +53,26 @@ export function inspectSheet(book: XLSX.WorkBook, name: string, explicitHeader?:
     if(!v) for(const merge of sheet['!merges']??[]) if(merge.s.c<=c&&merge.e.c>=c&&merge.s.r<=headerRow&&merge.e.r>=headerRow) v=text(sheet[XLSX.utils.encode_cell(merge.s)]?.v);
     return {column:XLSX.utils.encode_col(c),label:v || `Kolom ${XLSX.utils.encode_col(c)}`};
   });
-  const {mapping,ambiguous}=suggestMapping(headers);
+  const {mapping:suggested,ambiguous}=suggestMapping(headers);
+  const ciri=ciriInput(headers);
+  const mapping=ciri?ciriImportMapping({...suggested,...ciri.mapping}):suggested;
   const preview=[];
-  for(let r=headerRow+1;r<=Math.min(range.e.r,headerRow+6);r++) preview.push({row:r+1,values:headers.map(h=>cellValue(sheet[h.column+(r+1)]))});
-  return {name,headerRow:headerRow+1,headers,mapping,ambiguous,preview,maxRow:Math.min(range.e.r+1,10002)};
+  for(let r=headerRow+1;r<=Math.min(range.e.r,headerRow+6);r++) preview.push({row:r+1,values:headers.map(h=>cellValue(sheet[h.column+(r+1)],h.column===ciri?.mapping.startDate?'startDate':undefined,!!book.Workbook?.WBProps?.date1904))});
+  return {name,headerRow:headerRow+1,headers,mapping,ambiguous,preview,maxRow:Math.min(range.e.r+1,10002),sourceFormat:ciri?CIRI_FIX:undefined};
 }
 export function inspectBook(buffer: Buffer) {
   const book=readBook(buffer);
   const sheets=book.SheetNames.map((name,index)=>({hidden:!!book.Workbook?.Sheets?.[index]?.Hidden,...inspectSheet(book,name)}));
-  return {sheets,companions:companionSummary(book),suggestedSheet:sheets.find(s=>!s.hidden&&s.name==='Sheet1 (2)')?.name || sheets.find(s=>!s.hidden)?.name || sheets[0]?.name};
+  return {sheets,companions:companionSummary(book),suggestedSheet:sheets.find(s=>!s.hidden&&s.sourceFormat===CIRI_FIX)?.name || sheets.find(s=>!s.hidden&&s.name==='Sheet1 (2)')?.name || sheets.find(s=>!s.hidden)?.name || sheets[0]?.name};
 }
 export function parseWorks(buffer: Buffer, sheetName: string, mapping: ImportMapping, headerRow: number) {
-  const book=readBook(buffer), sheet=book.Sheets[sheetName];
+  const book=readBook(buffer);
+  return parseWorkRows(book,sheetName,mapping,headerRow,inspectSheet(book,sheetName,headerRow).headers);
+}
+function parseWorkRows(book:XLSX.WorkBook, sheetName:string, mapping:ImportMapping, headerRow:number, headers:ReturnType<typeof inspectSheet>['headers']) {
+  const sheet=book.Sheets[sheetName];
   if(!sheet) throw new Error('Sheet tidak ditemukan.');
-  const problems=mappingProblems(mapping,inspectSheet(book,sheetName,headerRow).headers);
+  const problems=mappingProblems(mapping,headers);
   if(problems.length)throw new Error(problems.join(' '));
   for(const col of Object.values(mapping)) if(col&&!/^[A-Z]{1,3}$/.test(col)) throw new Error('Kolom pemetaan tidak valid.');
   const end=XLSX.utils.decode_range(sheet['!ref']||'A1').e.r+1;
@@ -87,20 +95,26 @@ export function parseWorks(buffer: Buffer, sheetName: string, mapping: ImportMap
   return {parsed,excluded,ambiguous};
 }
 export function commitImport(user: User, buffer: Buffer, name: string, sheet: string, mapping: ImportMapping, headerRow: number, includeCompanions=false, profileName?:string) {
-  const {parsed,excluded,ambiguous}=parseWorks(buffer,sheet,mapping,headerRow);
+  const book=readBook(buffer),inspection=inspectSheet(book,sheet,headerRow),ciri=ciriInput(inspection.headers);
+  if(ciri)mapping=ciriImportMapping(mapping);
+  if(ciri&&(!mapping.sequence||!mapping.startDate))throw new Error('Petakan kolom NO dan tanggal awal untuk CIRI FIX.');
+  const {parsed,excluded,ambiguous}=parseWorkRows(book,sheet,mapping,headerRow,inspection.headers);
   if(parsed.some(r=>!canAccess(user,r.raw.ulp))) throw new Error('Workbook memuat ULP di luar akses akun. Minta Admin menyesuaikan akses.');
   const sourceHash=hash(buffer), batchId=id();
   const repeated=!!db.prepare('SELECT id FROM batches WHERE hash=? AND sheet=?').get(sourceHash,sheet);
-  const book=includeCompanions?readBook(buffer):undefined;let completed=0;const warnings:string[]=[];
+  const details=ciri?ciriDetails(book,sheet):undefined;
+  const selection:Work['templateSelection']=ciri?Object.fromEntries(templateOptions().filter(t=>isCiriTemplate(t)&&t.active&&!t.deleted).map(t=>[t.kind,t.id])):undefined;
+  let completed=0;const warnings:string[]=[];
   transaction(()=> {
-    if(profileName)saveImportProfile(user.id,profileName,inspectSheet(readBook(buffer),sheet,headerRow).headers,mapping);
+    if(profileName)saveImportProfile(user.id,profileName,inspection.headers,mapping);
     db.prepare('INSERT INTO batches VALUES(?,?,?,?,?,?,?,?)').run(batchId,name,sheet,sourceHash,user.id,now(),JSON.stringify(mapping),excluded);
     for(const {row,raw,supplement} of parsed) {
       const work:Work={id:id(),batchId,sourceRow:row,sourceSheet:sheet,sourceHash,raw,sourceRaw:structuredClone(raw),supplement:emptySupplement(),supplementSources:initialSupplementSources(),assets:emptyAssets(raw),assetsConfirmed:false,reviews:{},revision:1,submitted:false,approval:null};
       for(const [field,value] of Object.entries(supplement))applySupplement(work,{[field]:value},{kind:'excel',label:`Excel: ${sheet}, ${mapping[field as keyof ImportMapping]}${row}`});
-      if(book){const result=completeFromCompanions(work,book,parsed.filter(r=>text(r.raw.wo)===text(raw.wo)).length===1);if(result.filled||result.assetChanges)completed++;warnings.push(...result.warnings);saveWork(result.work);}else saveWork(work);
+      if(ciri){work.templateSelection=selection;warnings.push(...applyCiriWorkbook(work,book.Sheets[sheet],ciri,mapping,details));}
+      if(includeCompanions){const result=completeFromCompanions(work,book,parsed.filter(r=>text(r.raw.wo)===text(raw.wo)).length===1);if(result.filled||result.assetChanges)completed++;warnings.push(...result.warnings);saveWork(result.work);}else saveWork(work);
     }
     audit(user.id,'import.created',batchId,{name,sheet,candidates:parsed.length,excluded,repeated,ambiguous,includeCompanions,completed,warnings});
   });
-  return {id:batchId,count:parsed.length,excluded,repeated,ambiguous,completed,warnings};
+  return {id:batchId,count:parsed.length,excluded,repeated,ambiguous,completed,warnings,sourceFormat:ciri?CIRI_FIX:undefined};
 }

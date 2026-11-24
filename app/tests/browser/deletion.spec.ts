@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
+import * as XLSX from 'xlsx';
 test('hapus impor: cancel, individual, selected records and complete batch',async({page})=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/');await expect(page.locator('.auth-form h2')).toBeVisible();
@@ -50,4 +51,47 @@ test('hapus impor: cancel, individual, selected records and complete batch',asyn
     return workspace.records.some((r:any)=>r.batchId===batchId)||workspace.batches.some((b:any)=>b.id===batchId);
   }).toBe(false);
   expect(errors).toEqual([]);
+});
+
+test('Admin hapus seluruh impor dengan alasan dan konfirmasi tertulis',async({page})=>{
+  await page.goto('/');
+  await expect(page.locator('.auth-form h2')).toBeVisible();
+  const setup=await page.getByRole('heading',{name:'Siapkan ruang kerja Anda.'}).isVisible();
+  if(setup)await page.getByLabel('Nama lengkap',{exact:true}).fill('ADMIN HAPUS UJI');
+  await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
+  await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
+  await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  const email=`admin-hapus-${Date.now()}@arus.test`,ulp='ULP UJI HAPUS MASSAL';
+  const created=await page.request.post('/api/admin/users',{headers:{'X-Requested-With':'arus'},data:{name:'Admin Impor Uji',email,password:'ui-test-password-long',roles:['admin','operator'],units:[ulp]}});
+  expect(created.ok()).toBe(true);
+  await page.getByRole('button',{name:'Keluar akun',exact:true}).click();
+  await page.getByLabel('Email',{exact:true}).fill(email);
+  await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
+  await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  const workbook=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet([['NO','ULP','NO WO','VENDOR'],[1,ulp,'HAPUS-UJI','VENDOR UJI']]),'DATA UJI');
+  for(const name of ['batch-pertama.xlsx','batch-kedua.xlsx']){
+    await page.locator('input[type=file]').setInputFiles({name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:XLSX.write(workbook,{type:'buffer',bookType:'xlsx'})});
+    await page.getByRole('button',{name:'Konfirmasi & impor'}).click();
+    await expect(page.getByRole('dialog',{name:'Periksa sumber data'})).toHaveCount(0);
+    await expect(page.getByText(name,{exact:true}).first()).toBeVisible();
+  }
+  await page.locator('summary').filter({hasText:'Kelola impor'}).click();
+  await page.getByRole('button',{name:'Hapus semua data impor',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Hapus semua data impor?'});
+  const remove=dialog.getByRole('button',{name:'Hapus 2 pekerjaan'});
+  await expect(remove).toBeDisabled();
+  await dialog.getByRole('checkbox',{name:/Saya memahami/}).check();
+  await dialog.getByLabel('Alasan penghapusan').fill('Menghapus dua batch uji');
+  await dialog.getByLabel('Ketik HAPUS').fill('SALAH');
+  await expect(remove).toBeDisabled();
+  await dialog.getByLabel('Ketik HAPUS').fill('HAPUS');
+  await remove.click();
+  await expect(dialog).toHaveCount(0);
+  const response=await page.request.get('/api/workspace');
+  const workspace=await response.json();
+  expect(workspace.records).toHaveLength(0);
+  expect(workspace.batches).toHaveLength(0);
 });

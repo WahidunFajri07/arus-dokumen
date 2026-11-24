@@ -2,6 +2,7 @@ import type {Mode,Profile,Supplement,Work,SupplementSource} from '../shared/doma
 import {emptySupplement,kinds,text,validDate} from '../shared/domain.ts';
 import {requiredLetterFields} from '../shared/document-fields.ts';
 import {hash,templatesFor} from './store.ts';
+import {usesCiriSource} from '../shared/ciri-fix.ts';
 
 export type SharedInput={mode:Mode;supplement:Partial<Supplement>;fillEmptyOnly:boolean;fromProfiles:boolean};
 export function sharedDataPlan(actor:string,works:Work[],profiles:Profile[],input:SharedInput) {
@@ -20,13 +21,14 @@ export function sharedDataPlan(actor:string,works:Work[],profiles:Profile[],inpu
     const vacant=(field:keyof Supplement)=>!manual.has(field)&&(!text(next[field])||(!!defaults[field]&&next[field]===defaults[field]));
     for(const [key,value] of Object.entries(input.supplement)) {
       const field=key as keyof Supplement;
-      if(!needed.has(field))continue;
+      if(!needed.has(field)||(field==='datePT'&&usesCiriSource(w,'pt'))||(field==='dateSTOP'&&usesCiriSource(w,'stop')))continue;
       if(text(value)&&(!input.fillEmptyOnly||vacant(field))){next[field]=text(value);manual.add(field);}
     }
     if(input.fromProfiles) {
       const p=profiles.find(p=>p.ulp===w.raw.ulp);
       const roles:('maker'|'party1'|'party2')[]=input.mode==='pt'?['maker']:input.mode==='stop'?['party1','party2']:['maker','party1','party2'];
       for(const role of roles) {
+        if(usesCiriSource(w,role==='maker'?'pt':'stop'))continue;
         const roleLabel=role==='maker'?'pembuat':role==='party1'?'pihak pertama':'pihak kedua';
         const name=(role==='maker'?'makerName':role==='party1'?'party1Name':'party2Name') as keyof Supplement;
         const title=(role==='maker'?'makerTitle':role==='party1'?'party1Title':'party2Title') as keyof Supplement;

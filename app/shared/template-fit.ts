@@ -2,6 +2,7 @@ import type {Kind,Mode,Profile,Template,Work,Supplement} from './domain.ts';
 import {validDate} from './domain.ts';
 import {documentFields,templateFields} from './document-fields.ts';
 import {TEMPLATE_ASSETS} from './templates.ts';
+import {CIRI_ORGANIZATION,isCiriSignerName,isCiriTemplate,usesCiriSource} from './ciri-fix.ts';
 
 const value=(v:unknown)=>v===null||v===undefined?'':String(v).trim();
 export function printedAssetTypes(template:Template|undefined,kind:Kind):Set<string> {
@@ -19,10 +20,13 @@ export function unrepresentedAssets(work:Work,template:Template|undefined,kind:K
 export type FitField={field:string;label:string;status:'available'|'master'|'missing'|'review';source:string};
 export function assessTemplateFit(work:Work,profile:Profile|undefined,template:Template|undefined,kind:Kind,mode:Mode) {
   const used=templateFields(template,kind),fields:FitField[]=[];
+  const ciri=isCiriTemplate(template);
   for(const [merge,field,label] of [['nomor_wo','wo','Nomor WO'],['nama_pelanggan','customer','Pelanggan'],['pekerjaan','description','Uraian pekerjaan'],['pelaksana','vendor','Pelaksana']] as const)if(used.has(merge)||field==='wo')fields.push({field,label,status:value(work.raw[field])?'available':'missing',source:value(work.raw[field])?'Data impor':'Lengkapi data pekerjaan'});
-  for(const [merge,field,label] of [['perusahaan','company','Perusahaan'],['unit_induk','division','Unit induk'],['up3','up3','UP3'],['ulp','ulp','ULP'],['kantor','office','Kantor'],['kota','city','Kota']] as const)if(used.has(merge))fields.push({field:'profile:'+field,label,status:value(profile?.[field])?(profile?.confirmed?'available':'review'):'missing',source:'Master ULP'});
+  const identity=ciri?{...CIRI_ORGANIZATION,ulp:work.raw.ulp,office:'',confirmed:true}:profile;
+  for(const [merge,field,label] of [['perusahaan','company','Perusahaan'],['unit_induk','division','Unit induk'],['up3','up3','UP3'],['ulp','ulp','ULP'],['kantor','office','Kantor'],['kota','city','Kota']] as const)if(used.has(merge))fields.push({field:'profile:'+field,label,status:value(identity?.[field])?(identity?.confirmed?'available':'review'):'missing',source:ciri?(field==='ulp'?'Data impor':'Formulir CIRI FIX'):'Master ULP'});
   for(const [field,label] of documentFields(template,kind,mode)) {
     const current=value(work.supplement[field]);
+    if(!current&&usesCiriSource(work,kind,template)&&isCiriSignerName(field))continue;
     let status:FitField['status']=current?'available':'missing',source=current?(work.supplementSources?.[field]?.label??'Data surat'):'Isi data surat';
     if(current&&(current==='0'||/^#/.test(current)||((field==='datePT'||field==='dateSTOP')&&!validDate(current)))){status='review';source='Nilai surat perlu diperiksa';}
     if(field==='spkFull'&&!current&&value(work.raw.spkPartial)){status='review';source='Nomor parsial pada sumber; perlu konfirmasi';}

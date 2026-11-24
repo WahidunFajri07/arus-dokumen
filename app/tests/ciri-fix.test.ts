@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import {existsSync,mkdtempSync,readFileSync,readdirSync,rmdirSync,unlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
+import {after,test} from 'node:test';
+import * as XLSX from 'xlsx';
+import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {CIRI_TEMPLATE_IDS} from '../shared/ciri-fix.ts';
+import {validate,type Template,type WorkView} from '../shared/domain.ts';
+import {printedTitleCell} from '../shared/templates.ts';
+
+const scratch=mkdtempSync(join(tmpdir(),'arus-ciri-test-'));
+process.env.ARUS_DATA_DIR=scratch;
+const {app}=await import('../server/api.ts');
+const {db,records,snapshot,templates,getTemplateById}=await import('../server/store.ts');
+const {inspectBook,commitImport}=await import('../server/importer.ts');
+const {renderPDF}=await import('../server/pdf.ts');
+const {checkSequenceClaims}=await import('../server/sequences.ts');
+const server=app.listen(0,'127.0.0.1');
+await once(server,'listening');
+const address=server.address();
+assert(address&&typeof address!=='string');
+const base=`http://127.0.0.1:${address.port}/api`;
+let cookie='';
+
+after(async()=>{
+  await new Promise<void>(done=>server.close(()=>done()));
+  db.close();
+  for(const dir of ['uploads','artifacts']){
+    const folder=join(scratch,dir);
+    for(const name of readdirSync(folder))unlinkSync(join(folder,name));
+    rmdirSync(folder);
+  }
+  for(const name of readdirSync(scratch))unlinkSync(join(scratch,name));
+  rmdirSync(scratch);
+});
+
+async function request(route:string,method='GET',data?:object,status=200) {
+  const headers:Record<string,string>={Cookie:cookie,'X-Requested-With':'arus'};
+  if(data&&!(data instanceof FormData))headers['Content-Type']='application/json';
+  const response=await fetch(base+route,{method,headers,body:data instanceof FormData?data:data&&JSON.stringify(data)});
+  assert.equal(response.status,status,`${method} ${route}: ${response.status===status?'':await response.text()}`);
+  return response;
+}
+
+function workbook() {
+  const book=XLSX.utils.book_new();
+  const report=XLSX.utils.aoa_to_sheet([
+    ['DAFTAR PEKERJAAN UJI'],
+    ['NO','ULP','NO WO','NAMA PELANGGAN DARI RAB','PEKERJAAN','NO SPK (HANYA ANGKA)','VENDOR','TANGGAL','TANGGAL AKHIR','SUTR','SUTM','CANTOL','PORTAL','TEMBOK','TL TEKNIK','MANAJER ULP','ASMAN JARINGAN','NYALA','BOX APP 3 FASA'],
+    [8,'CIREBON KOTA','WO-UJI','PELANGGAN UJI','PEKERJAAN JARINGAN UJI','123','PT VENDOR UJI',46054,46090,0.2,0,1,'-','-','PEMBUAT UJI','MANAJER UNIT UJI','ASMAN UJI','SELESAI DAN NYALA',1],
+    [9,'CIREBON KOTA','WO-UJI','PELANGGAN LAIN','PEKERJAAN LAIN','123','PT VENDOR UJI',46055,46090,0,0.4,1,'-','-','TL . Teknik','MANAJER ULP CIREBON KOTA','ASMAN JARINGAN UP3 CIREBON','SELESAI DAN NYALA'],
+    [10,'CIREBON KOTA','WO-BEDA','PELANGGAN AMBIGU','PEKERJAAN BELUM COCOK','125','PT VENDOR UJI',46055,46090,0,0.4,1,'-','-','PEMBUAT UJI','MANAJER UNIT UJI','ASMAN UJI','SELESAI DAN NYALA'],
+    [11,'CIREBON KOTA','WO-KOSONG','PELANGGAN TANPA AKTIVA','PEKERJAAN UJI TANPA AKTIVA','126','PT VENDOR UJI',46055,46090,0,0,'-','-','-','TL Teknik','Manajer ULP','Asman Jaringan UP3 Cirebon','SELESAI DAN NYALA'],
+  ]);
+  const detail=XLSX.utils.aoa_to_sheet([
+    ['NO WO','ULP','NO SPK (HANYA ANGKA)','NAMA PELANGGAN DARI RAB','PEKERJAAN','TRAFO 50','TRAFO 100','TRAFO 160','TRAFO 250','TRAFO 400 OD','TRAFO 400 ID'],
+    ['WO-UJI','CIREBON KOTA','123','PELANGGAN LAIN','PEKERJAAN LAIN',1,0,0,0,0,0],
+    ['WO-UJI','CIREBON KOTA','123','PELANGGAN UJI','PEKERJAAN JARINGAN UJI',0,0,1,0,0,0],
+    ['WO-BEDA','CIREBON KOTA','125','PELANGGAN AMBIGU','PEKERJAAN BELUM COCOK',0,1,0,0,0,0],
+    ['WO-BEDA','CIREBON KOTA','125','PELANGGAN AMBIGU','PEKERJAAN BELUM COCOK',0,0,1,0,0,0],
+  ]);
+  XLSX.utils.book_append_sheet(book,detail,'DETAIL');
+  XLSX.utils.book_set_sheet_visibility(book,'DETAIL',1);
+  XLSX.utils.book_append_sheet(book,report,'WO UJI');
+  return new Uint8Array(XLSX.write(book,{type:'buffer',bookType:'xlsx'}) as Buffer);
+}
+
+async function pdfItems(data:ArrayBuffer|Uint8Array) {
+  const pdf=await getDocument({data:new Uint8Array(data),useSystemFonts:true}).promise;
+  try {
+    assert.equal(pdf.numPages,1);
+    const content=await(await pdf.getPage(1)).getTextContent();
+    return content.items.filter(item=>'str' in item).map(item=>({text:item.str,x:item.transform[4],y:item.transform[5]}));
+  } finally {await pdf.destroy();}
+}
+
+test('CIRI FIX resolves source rows and publishes the two mapped letters',async()=>{
+  const setup=await request('/auth/setup','POST',{name:'Operator CIRI UJI',email:'ciri@test.invalid',password:'temporary-test-password'});
+  cookie=setup.headers.get('set-cookie')!.split(';')[0];
+  const form=new FormData();
+  form.append('file',new Blob([workbook()]),'Format Cirebon UJI.xlsx');
+  const inspection=await(await request('/imports/inspect','POST',form)).json() as any;
+  const sheet=inspection.sheets.find((s:any)=>s.name===inspection.suggestedSheet);
+  assert.equal(sheet.name,'WO UJI');
+  assert.equal(sheet.headerRow,2);
+  assert.deepEqual([sheet.mapping.sequence,sheet.mapping.startDate,sheet.mapping.vendor,sheet.mapping.makerName,sheet.mapping.party1Name,sheet.mapping.party2Name],['A','H','G','O','P','Q']);
+  const imported=await(await request('/imports','POST',{uploadId:inspection.id,sheet:sheet.name,headerRow:sheet.headerRow,mapping:sheet.mapping})).json() as any;
+  assert.equal(imported.count,4);
+  assert.match(imported.warnings[0],/Baris 5.*kapasitas trafo/);
+  const [first,second,ambiguous]=records();
+  const {profile,templates:selectedTemplates}=snapshot(first,'paket');
+  const needsStatusReview=(energization:string,selected=selectedTemplates)=>validate({...first,raw:{...first.raw,energization}},{profile,templates:selected,duplicate:false,mode:'paket'}).some(i=>i.code==='V-07');
+  assert.equal(needsStatusReview('SELESAI DAN NYALA (kabel jur pakai TIC)'),false);
+  assert.equal(needsStatusReview('SELESAI DAN NYALA (kabel jur pakai TIC; trafo belum)'),true);
+  assert.equal(needsStatusReview('SELESAI DAN NYALA (Trafo belum)'),true);
+  assert.equal(needsStatusReview('SELESAI DAN NYALA (tambahan jaringan 1 gwg)'),true);
+  assert.equal(needsStatusReview('SELESAI DAN NYALA (kabel jur pakai TIC)',templates()),true);
+  const capacity=(w:typeof first)=>w.assets.find(asset=>asset.type==='Gardu Cantol')?.transformers?.[0]?.capacity;
+  assert.deepEqual([capacity(first),capacity(second),capacity(ambiguous)],[160,50,undefined]);
+  assert.deepEqual(templates().map(t=>t.id),['default-pt','default-stop']);
+  assert.deepEqual(first.templateSelection,CIRI_TEMPLATE_IDS);
+  assert.equal(first.supplement.datePT,'2026-02-01');
+  assert.equal(first.supplement.dateSTOP,first.supplement.datePT);
+  assert.equal(first.supplement.numberPT,'008.BA.STOP/ULP-CIKO/II/2026');
+  assert.equal(first.supplement.numberSTOP,first.supplement.numberPT);
+  assert.deepEqual([first.supplement.makerName,first.supplement.party1Name,first.supplement.party2Name],['PEMBUAT UJI','MANAJER UNIT UJI','ASMAN UJI']);
+  assert.deepEqual([second.supplement.makerName,second.supplement.party1Name,second.supplement.party2Name],['','','']);
+  assert.equal(second.supplementSources?.party1Name?.label,'Kolom Excel berisi jabatan');
+  await request(`/records/${first.id}`,'PATCH',{revision:first.revision,supplement:{datePT:'2026-02-02'}},400);
+  await request(`/records/${first.id}`,'PATCH',{revision:first.revision,noInstalledAssets:true},400);
+
+  const view=await(await request(`/records/${first.id}`,'PATCH',{revision:first.revision,assetsConfirmed:true})).json() as WorkView;
+  assert.deepEqual(view.issues.map(i=>i.code),['V-05']);
+  const short=await(await request(`/records/${first.id}/review`,'POST',{revision:view.revision,mode:'paket',code:'V-05',field:'wo',reason:' 12345678901234 '},400)).json() as {error:string};
+  assert.match(short.error,/minimal 15 karakter/);
+  const reviewed=await(await request(`/records/${first.id}/review`,'POST',{revision:view.revision,mode:'paket',code:'V-05',field:'wo',reason:'Dua pekerjaan terpisah pada baris Excel.'})).json() as WorkView;
+  await request(`/records/${first.id}/submit`,'POST',{revision:reviewed.revision,mode:'paket'});
+  await request(`/records/${first.id}/approve`,'POST',{revision:reviewed.revision,mode:'paket'});
+  let job=await(await request('/jobs','POST',{ids:[first.id],mode:'paket'})).json() as any;
+  for(let i=0;i<50&&['queued','running'].includes(job.status);i++){
+    await new Promise(done=>setTimeout(done,100));
+    job=await(await request('/jobs/'+job.id)).json();
+  }
+  assert.equal(job.status,'succeeded');
+  assert.equal(job.artifacts.length,2);
+  for(const artifact of job.artifacts){
+    const items=await pdfItems(await(await request('/files/'+artifact.id)).arrayBuffer());
+    const text=items.map(item=>item.text).join(' ');
+    assert.deepEqual(items.map(item=>item.text.trim()).filter(Boolean).slice(0,3),[
+      'PT. PLN (PERSERO)','DISTRIBUSI JAWA BARAT','UP3 CIREBON - ULP CIREBON KOTA',
+    ]);
+    assert.match(text,/PT\. PLN \(Persero\)/);
+    assert.match(text,/Minggu, tanggal satu bulan Februari/);
+    assert.match(text,/008\.BA\.STOP\/ULP-CIKO\/II\/2026/);
+    assert.match(text,/Pelaksana\s*:\s*PT VENDOR UJI/);
+    const vendor=items.find(item=>item.text.trim()==='Pelaksana')!;
+    const above=items.find(item=>item.text.trim()===(artifact.kind==='pt'?'BOX APP 3 FASA':'S U T R'))!;
+    assert(Math.abs(vendor.x-above.x)<0.1);
+    if(artifact.kind==='stop'){
+      const boxes=items.filter(item=>/^BOX APP 3 FASA(?:\s*:|$)/.test(item.text.trim()));
+      assert.equal(boxes.length,1);
+      const box=boxes[0];
+      assert(Math.abs(box.x-above.x)<0.1&&box.y<above.y&&box.y>vendor.y);
+      const line=items.filter(item=>Math.abs(item.y-box.y)<0.1).map(item=>item.text.trim()).filter(Boolean).join(' ');
+      assert.match(line,/^BOX APP 3 FASA\s*:\s*1 SET$/);
+      const cells=getTemplateById(CIRI_TEMPLATE_IDS.stop)!.layout!.rows.flatMap(row=>row.cells);
+      const positions=(ids:string[])=>ids.map(id=>cells.find(cell=>cell.id===id)!.x);
+      assert.deepEqual(positions(['box-app-name','box-app-separator','box-app-quantity']),positions(['A87','E87','F87']));
+    }
+    assert.match(text,/160\s*kVA/);
+    assert.doesNotMatch(text,/Kantor PT|BACA KOLOM|format isinya|Sukabumi|belum diisi|belum diverifikasi/i);
+  }
+  assert.throws(()=>checkSequenceClaims([first],['pt','stop']),/Nomor urut 8.*sudah digunakan/);
+
+  const bulk={ids:[second.id,ambiguous.id],revisions:{[second.id]:second.revision,[ambiguous.id]:ambiguous.revision},assetsConfirmed:true,supplement:{}};
+  const incomplete=await(await request('/records/bulk','POST',bulk,400)).json() as {error:string};
+  assert.match(incomplete.error,/WO-BEDA.*baris 5.*kapasitas trafo/);
+  assert(records().filter(w=>bulk.ids.includes(w.id)).every(w=>!w.assetsConfirmed));
+  await request('/records/bulk','POST',{...bulk,ids:[second.id]});
+  const workspace=await(await request('/workspace')).json() as {records:WorkView[]};
+  const confirmed=workspace.records.find(w=>w.id===second.id)!;
+  assert(confirmed.assetsConfirmed);
+  assert(!workspace.records.find(w=>w.id===ambiguous.id)!.assetsConfirmed);
+  assert.deepEqual(confirmed.issues.map(i=>i.code),['V-05']);
+  const source=snapshot(confirmed,'paket');
+  const pt=await pdfItems(await renderPDF({...source,profile:source.profile!},'pt',true));
+  const tl=pt.filter(item=>item.text.trim()==='TL Teknik');
+  assert.equal(tl.length,1);
+  const signature=pt.find(item=>/^\(_+\)$/.test(item.text.trim()))!;
+  assert(pt.find(item=>item.text.trim()==='Yang membuat')!.y>signature.y&&signature.y>tl[0].y);
+  const stop=await pdfItems(await renderPDF({...source,profile:source.profile!},'stop',true));
+  assert.equal(stop.filter(item=>/^\(_+\)$/.test(item.text.trim())).length,2);
+  assert.doesNotMatch(stop.map(item=>item.text).join(' '),/I\.\s*Manajer|II\.\s*Asman/i);
+});
+
+test('CIRI FIX requires an explicit absence declaration and can publish both letters without invented quantities',async()=>{
+  const work=records().find(w=>w.raw.wo==='WO-KOSONG')!;
+  const before=await(await request(`/records/${work.id}`,'PATCH',{revision:work.revision,assetsConfirmed:true})).json() as WorkView;
+  assert(before.issues.some(issue=>issue.field==='assetVolume'));
+  const after=await(await request(`/records/${work.id}`,'PATCH',{revision:before.revision,noInstalledAssets:true})).json() as WorkView;
+  assert.equal(after.noInstalledAssets,true);
+  assert.equal(after.assetsConfirmed,true);
+  assert.equal(after.status,'ready');
+  assert.equal(after.issues.length,0);
+  const audit=db.prepare("SELECT detail FROM audit WHERE action='record.updated' AND target=? ORDER BY rowid DESC LIMIT 1").get(work.id) as {detail:string};
+  assert.equal(JSON.parse(audit.detail).noInstalledAssets,true);
+  await request(`/records/${work.id}/submit`,'POST',{revision:after.revision,mode:'paket'});
+  await request(`/records/${work.id}/approve`,'POST',{revision:after.revision,mode:'paket'});
+  const source=snapshot(after,'paket');
+  for(const kind of ['pt','stop'] as const){
+    const items=await pdfItems(await renderPDF({...source,profile:source.profile!},kind,true));
+    const text=items.map(item=>item.text).join(' ');
+    assert.match(text,/Tidak ada aktiva terpasang\./);
+    assert.doesNotMatch(text,/belum diverifikasi|belum diisi/);
+  }
+  const assets=after.assets.map(a=>a.type==='SUTR'?{...a,state:'present',quantity:0.1}:a);
+  const corrected=await(await request(`/records/${work.id}`,'PATCH',{revision:after.revision,assets})).json() as WorkView;
+  assert.equal(corrected.noInstalledAssets,undefined);
+  assert.equal(corrected.assetsConfirmed,false);
+});
+
+test('startup updates built-in layouts and cleans existing imported titles while preserving entered names',()=>{
+  const [,work]=records();
+  const template=getTemplateById(CIRI_TEMPLATE_IDS.pt)!;
+  const previous=structuredClone(template);
+  previous.layout!.sourceHash='a'.repeat(64);
+  previous.layout!.rows.flatMap(r=>r.cells).find(c=>c.id==='A30')!.text=' PELAKSANA (VENDOR)';
+  db.prepare('UPDATE template_library SET data=? WHERE id=?').run(JSON.stringify(previous),previous.id!);
+  work.supplement.party1Name=work.supplement.party1Title;
+  work.supplement.party2Name='NAMA YANG SUDAH DIPERBAIKI';
+  work.supplementSources!.party2Name={value:work.supplement.party2Title,kind:'excel',label:'Excel: Q4'};
+  db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify(work),work.id);
+  execFileSync(process.execPath,['--input-type=module','-e',"const {db}=await import('./server/store.ts'); db.close();"]);
+  const updated=getTemplateById(CIRI_TEMPLATE_IDS.pt)!;
+  assert.equal(updated.version,template.version+1);
+  assert.deepEqual(updated.layout,template.layout);
+  const migrated=records().find(record=>record.id===work.id)!;
+  assert.equal(migrated.revision,work.revision+1);
+  assert.equal(migrated.supplement.party1Name,'');
+  assert.equal(migrated.supplement.party2Name,'NAMA YANG SUDAH DIPERBAIKI');
+  assert.equal(migrated.supplementSources?.party2Name?.value,'');
+});
+
+const actual=new URL('../../WO 2026-fix.xlsx',import.meta.url);
+test('the supplied WO workbook fills 346 rows and both CIRI FIX layouts fit real data',{skip:!existsSync(actual)},async()=>{
+  const bytes=readFileSync(actual),inspection=inspectBook(bytes),sheet=inspection.sheets.find(s=>s.name===inspection.suggestedSheet)!;
+  assert.equal(sheet.name,'Sheet1 (2)');
+  assert.equal(sheet.headerRow,4);
+  const imported=commitImport({id:'ciri-test',name:'UJI',email:'ciri@test.invalid',roles:['operator'],units:['*']},bytes,'WO 2026-fix.xlsx',sheet.name,sheet.mapping,sheet.headerRow);
+  assert.equal(imported.count,346);
+  assert.deepEqual(imported.warnings,[]);
+  const works=records().filter(w=>w.batchId===imported.id);
+  assert.equal(new Set(works.map(w=>w.supplement.numberPT)).size,346);
+  assert(works.every(w=>w.supplement.datePT===w.raw.startDate&&w.supplement.datePT===w.supplement.dateSTOP&&w.supplement.numberPT===w.supplement.numberSTOP));
+  assert(works.every(w=>!w.supplement.makerName&&!w.supplement.party1Name&&!w.supplement.party2Name));
+  assert.equal(works.filter(w=>w.assets.some(a=>a.transformers?.length)).length,91);
+  const printable=works.filter(w=>w.assets.some(a=>a.state==='present'&&(a.quantity??0)>0));
+  const samples=[printable[0],...printable.filter(w=>w.sourceRow===39),...[...printable].sort((a,b)=>String(b.raw.description).length-String(a.raw.description).length).slice(0,4)];
+  for(const work of new Set(samples)){
+    const source={...snapshot(work,'paket'),work:{...work,assetsConfirmed:true}};
+    for(const kind of ['pt','stop'] as const)await renderPDF({...source,profile:source.profile!},kind,true);
+  }
+});
+
+test('template drafts reopen with their saved name and printed heading, and only activation applies them',async()=>{
+  const path='/template-library/'+CIRI_TEMPLATE_IDS.pt;
+  const active=await(await request(path+'/editor')).json() as Template;
+  const layout=structuredClone(active.layout!);
+  const heading=printedTitleCell(layout)!;
+  const originalTitle=heading.text;
+  const base={kind:'pt',title:'DRAF NAMA AWAL',layout,templateId:active.id,expectedTemplateVersion:active.version};
+  const save=async(url:string,method:string,body:object)=>await(await request(url,method,body)).json() as {id:string;hash:string;baseVersion:number};
+  const draft=await save('/template-drafts','POST',base);
+  const second=await save('/template-drafts','POST',{...base,title:'DRAF ALTERNATIF'});
+  const draftPath='/template-drafts/'+draft.id;
+  const title='PENGOPERASIAN UJI',printTitle='DOKUMEN PENGOPERASIAN UJI';
+  layout.titleCellId=heading.id;heading.text=printTitle;
+  const updated=await save(draftPath,'PUT',{...base,title,layout,expectedHash:draft.hash});
+  assert.equal(updated.id,draft.id);
+  const reopened=await(await request(draftPath)).json() as {template:Template};
+  assert.equal(reopened.template.title,title);
+  assert.equal(printedTitleCell(reopened.template.layout!)?.text,printTitle);
+  const summaries=await(await request('/template-drafts')).json() as {id:string;title:string;basedOnVersion?:number}[];
+  assert.deepEqual([summaries[0].id,summaries[0].title,summaries[0].basedOnVersion],[draft.id,title,active.version]);
+  const stillActive=await(await request(path)).json() as Template;
+  assert.equal(stillActive.title,active.title);
+  assert.equal(printedTitleCell(stillActive.layout!)?.text,originalTitle);
+  const beforeProof=await pdfItems(await(await request(draftPath+'/preview')).arrayBuffer());
+  assert(beforeProof.some(item=>item.text===printTitle));
+  const published=await(await request('/templates/pt/activate','POST',{draftId:updated.id,proofHash:updated.hash,baseVersion:updated.baseVersion,confirmed:true})).json() as Template;
+  assert.equal(published.title,title);
+  assert.equal(printedTitleCell(published.layout!)?.text,printTitle);
+  const stalePath='/template-drafts/'+second.id;
+  const stale=await save(stalePath,'PUT',{kind:'pt',title:'DRAF LAMA DISIMPAN',layout:active.layout,expectedHash:second.hash});
+  const staleRead=await(await request(stalePath)).json() as {template:Template};
+  assert.equal(staleRead.template.basedOnVersion,active.version);
+  await request(stalePath+'/preview');
+  await request('/templates/pt/activate','POST',{draftId:stale.id,proofHash:stale.hash,baseVersion:stale.baseVersion,confirmed:true},409);
+  await request(stalePath,'DELETE',{expectedHash:stale.hash,confirmed:true});
+  await request(stalePath,'GET',undefined,404);
+  assert.equal((await(await request(path)).json() as Template).title,title);
+});

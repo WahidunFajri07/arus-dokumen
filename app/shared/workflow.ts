@@ -1,7 +1,9 @@
 import type {Issue,WorkView} from './domain.ts';
+import {SOURCE_FIELDS} from './domain.ts';
 export type IssueGroup='setup'|'surat'|'assets'|'source';
 export function issueGroup(issue:Issue):IssueGroup {
   if(issue.code==='V-12'||issue.field==='units'||issue.field.startsWith('template:'))return 'setup';
+  if(issue.code==='V-10'||(issue.code==='V-09'&&!SOURCE_FIELDS.some(([field])=>field===issue.field)))return 'assets';
   if(issue.field==='assets'||issue.field==='assetVolume'||issue.field==='jtm'||issue.field==='gardu'||issue.field==='assetCoverage'||issue.field==='networkVolume'||issue.field==='transformers'||['SUTM','SUTR','SKTM','SLTM INDOOR','Gardu Cantol','Gardu Portal','Gardu Tembok','PMCB','LBS','TP','CB','VT metering','BOX APP 3 FASA'].includes(issue.field))return 'assets';
   if(['datePT','dateSTOP','numberPT','numberSTOP','makerName','makerTitle','supervisorTitle','party1Name','party1Title','party2Name','party2Title','spkFull','attachmentReference','documentDates'].includes(issue.field))return 'surat';
   return 'source';

@@ -6,12 +6,14 @@ import type {Mode,Supplement,WorkView} from '../../shared/domain';
 import {SUPPLEMENT_FIELDS} from '../../shared/import-mapping';
 import {DOCUMENT_FIELDS} from '../../shared/document-fields';
 import {kinds} from '../../shared/domain';
+import {usesCiriSource} from '../../shared/ciri-fix';
 type Plan={count:number;fieldCount:number;planHash:string;warnings:string[];changes:{id:string;wo:string;ulp:string;fields:{field:keyof Supplement;before:string;after:string}[]}[]};
 export function SharedDataDialog({records,mode,onClose,onSaved,notify}:{records:WorkView[];mode:Mode;onClose:()=>void;onSaved:()=>Promise<void>;notify:(message:string,error?:boolean)=>void}) {
   const [values,setValues]=useState<Partial<Supplement>>({}),[fillEmptyOnly,setFillEmptyOnly]=useState(true),[fromProfiles,setFromProfiles]=useState(true),[plan,setPlan]=useState<Plan|null>(null),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[error,setError]=useState('');
   useEffect(()=>{setPlan(null);setConfirm(false);},[values,fillEmptyOnly,fromProfiles,mode,records.map(w=>w.id+':'+w.revision).join('|')]);
   const allowed=new Set(records.flatMap(w=>w.requiredSupplementFields??kinds(mode).flatMap(k=>DOCUMENT_FIELDS[k].map(([f])=>f))));
-  const fields=SUPPLEMENT_FIELDS.filter(([field])=>allowed.has(field)&&!['numberPT','numberSTOP'].includes(field));
+  const fields=SUPPLEMENT_FIELDS.filter(([field])=>allowed.has(field)&&!['numberPT','numberSTOP'].includes(field)&&
+    (field!=='datePT'||records.some(w=>!usesCiriSource(w,'pt')))&&(field!=='dateSTOP'||records.some(w=>!usesCiriSource(w,'stop'))));
   const body={ids:records.map(w=>w.id),revisions:Object.fromEntries(records.map(w=>[w.id,w.revision])),mode,supplement:Object.fromEntries(Object.entries(values).filter(([,v])=>v?.trim())),fillEmptyOnly,fromProfiles};
   const preview=async()=>{setBusy(true);setError('');try{setPlan(await post<Plan>('/records/shared-data',{...body,apply:false}));setConfirm(false);}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
   const save=async()=>{if(!plan)return;setBusy(true);setError('');try{const result=await post<Plan>('/records/shared-data',{...body,apply:true,planHash:plan.planHash});notify(`Isian ${result.count} pekerjaan disimpan.`);await onSaved();onClose();}catch(e){setPlan(null);setError((e as Error).message);}finally{setBusy(false);}};
