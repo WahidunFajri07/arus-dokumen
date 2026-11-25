@@ -33,7 +33,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   if(final&&(!work.assetsConfirmed||assetConfirmationProblems(work,usesCiriSource(work,kind,chosen)).length))throw new Error('V-15: Daftar aktiva relevan belum lengkap atau belum dikonfirmasi.');
   if(final&&unrepresentedAssets(work,chosen,kind).length)throw new Error('V-15: Template belum menampilkan seluruh aktiva terpasang.');
   const fallback=(v:unknown)=>text(v)||'[belum diisi]';
-  const doc=new PDFDocument({size:'A4',margins:{top:38,bottom:38,left:45,right:45},bufferPages:true,info:{Title:kind==='pt'?'BA Pemasukan Tegangan':'BA STOP',Author:profile.company,Subject:`WO ${work.raw.wo} | ${work.id} | ${work.sourceSheet}:${work.sourceRow}`,Keywords:`template-v${templates.find(t=>t.kind===kind)?.version??1}`}});
+  const doc=new PDFDocument({size:'A4',margins:{top:38,bottom:38,left:45,right:45},bufferPages:true,info:{Title:kind==='pt'?'BA Pemasukan Tegangan':'BA STOP',Author:profile.company,Subject:`WO ${work.raw.wo} | ${work.id} | ${work.sourceSheet}:${work.sourceRow}`,Keywords:`template-v${chosen?.version??1}`}});
   const chunks:Buffer[]=[];
   const done=new Promise<Buffer>((resolve,reject)=>{doc.on('data',c=>chunks.push(c));doc.on('end',()=>resolve(Buffer.concat(chunks)));doc.on('error',reject);});
   const regular=process.env.ARUS_FONT_REGULAR || (existsSync('C:/Windows/Fonts/times.ttf')?'C:/Windows/Fonts/times.ttf':existsSync('/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf')?'/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf':'Times-Roman');
@@ -42,7 +42,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   const width=doc.page.width-90;
   const body=(v:string,options:Record<string,unknown>={})=> {doc.font('Body').fontSize(10).text(v,{width,lineGap:2,...options});};
   const gap=(points=8)=>{doc.y+=points;};
-  const custom=templates.find(t=>t.kind===kind)?.layout;
+  const custom=chosen?.layout;
   if(custom){
     const sans=custom.fontFamily==='sans';
     if(sans){doc.registerFont('SourceBody',existsSync('C:/Windows/Fonts/arial.ttf')?'C:/Windows/Fonts/arial.ttf':'Helvetica');doc.registerFont('SourceStrong',existsSync('C:/Windows/Fonts/arialbd.ttf')?'C:/Windows/Fonts/arialbd.ttf':'Helvetica-Bold');doc.registerFont('SourceItalic',existsSync('C:/Windows/Fonts/ariali.ttf')?'C:/Windows/Fonts/ariali.ttf':'Helvetica-Oblique');doc.registerFont('SourceStrongItalic',existsSync('C:/Windows/Fonts/arialbi.ttf')?'C:/Windows/Fonts/arialbi.ttf':'Helvetica-BoldOblique');}
@@ -60,12 +60,11 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
       top+=height;
     }
     const count=doc.bufferedPageRange().count;
-    for(let page=0;page<count;page++){doc.switchToPage(page);if(!final)doc.save().fillColor('#658a83').opacity(.13).font('Strong').fontSize(70).rotate(-35,{origin:[300,400]}).text('DRAF',150,380,{lineBreak:false}).restore();doc.font('Body').fontSize(7).fillColor('#7b827d').text(`WO ${work.raw.wo} | template v${templates.find(t=>t.kind===kind)?.version} | ${page+1}/${count}`,45,doc.page.height-27,{lineBreak:false});}
     doc.end();const bytes=await done;if(final&&count>1)throw new Error('V-15: Template melebihi satu halaman. Perbaiki layout sebelum penerbitan.');return bytes;
   }
   doc.font('Strong').fontSize(10).text(profile.company).text(profile.division).text(`${profile.up3} - ULP ${profile.ulp}`);
   gap(12);
-  const title=templates.find(t=>t.kind===kind)?.title || (kind==='pt'?'BERITA ACARA PEMASUKKAN TEGANGAN':'BERITA ACARA SERAH TERIMA OPERASI PENGUSAHAAN');
+  const title=chosen?.title || (kind==='pt'?'BERITA ACARA PEMASUKKAN TEGANGAN':'BERITA ACARA SERAH TERIMA OPERASI PENGUSAHAAN');
   doc.font('Strong').fontSize(11).text(title,{align:'center',width});
   if(kind==='stop') doc.text('( S T O P )',{align:'center',width});
   gap(8);
@@ -134,16 +133,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     signatureY=doc.y;
     signature(323,'Yang membuat','',s.makerName,s.makerTitle);
   } else {signature(45,'Yang Menyerahkan','PIHAK KESATU',s.party1Name,s.party1Title);signature(330,'Yang Menerima','PIHAK KEDUA',s.party2Name,s.party2Title);}
-  const pages=doc.bufferedPageRange().count;
-  const overflow=pages>1||doc.y>doc.page.height-43;
-  for(let page=0;page<pages;page++) {
-    doc.switchToPage(page);
-    if(!final) {
-      doc.save().fillColor('#658a83').opacity(0.10).font('Strong').fontSize(95).rotate(-35,{origin:[300,400]}).text('DRAF',130,380,{lineBreak:false}).restore();
-      doc.save().fillColor('#708078').font('Body').fontSize(7).text('DRAF - belum untuk ditandatangani',45,25,{lineBreak:false}).restore();
-    }
-    doc.save().fillColor('#7b827d').font('Body').fontSize(7).text(`WO ${work.raw.wo} | ${work.id.slice(0,8)} | ${work.sourceSheet} baris ${work.sourceRow} | v${templates.find(t=>t.kind===kind)?.version??1} | ${page+1}/${pages}`,45,doc.page.height-27,{lineBreak:false}).restore();
-  }
+  const overflow=doc.bufferedPageRange().count>1||doc.y>doc.page.height-43;
   doc.end();
   const output=await done;
   if(final&&overflow) throw new Error('V-15: Isi melampaui satu halaman. Ringkas rincian atau sahkan format halaman lanjutan sebelum final.');

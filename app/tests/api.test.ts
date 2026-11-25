@@ -78,7 +78,7 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
   const parsed=await getDocument({data:bytes,useSystemFonts:true}).promise;
   assert.equal(parsed.numPages,1);const content=await(await parsed.getPage(1)).getTextContent();const printable=content.items.map((i:any)=>i.str).join(' ');
-  assert.match(printable,/CIREBON/);assert.doesNotMatch(printable,/#REF!|#VALUE!|Sukabumi|Cibadak|DRAF/);await parsed.destroy();
+  assert.match(printable,/CIREBON/);assert.doesNotMatch(printable,/#REF!|#VALUE!|Sukabumi|Cibadak|DRAF|\bbaris \d+\s*\|/);await parsed.destroy();
   const zip=await fetch(base+'/jobs/'+a.id+'/download',{headers:{Cookie:cookie}});assert.equal(zip.status,200);assert.equal(Buffer.from(await zip.arrayBuffer()).subarray(0,2).toString(),'PK');
   const historyPlan=await ok('/jobs/history-preview','POST',{ids:[a.id]});
   await ok('/jobs/history','DELETE',{ids:[a.id],planHash:historyPlan.planHash,confirmed:true});
