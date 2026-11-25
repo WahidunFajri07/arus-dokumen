@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {legacyWorkWorkbook} from '../fixtures/workbooks.ts';
-import {openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
+import {legacyBatchName,openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
 test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and mobile',async({page})=> {
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -51,13 +51,79 @@ test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and
   await expect(page.getByText('ui@arus.test',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Ikhtisar',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
   await expect.poll(()=>page.locator('.sidebar').evaluate(el=>Math.round(el.getBoundingClientRect().right))).toBeLessThanOrEqual(0);
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:'../docs/screenshots/04-ikhtisar-mobile.png',fullPage:true});
-  await page.getByRole('button',{name:'Buka navigasi'}).click();
+  const menu=page.getByRole('button',{name:'Buka navigasi'});
+  await page.keyboard.press('Tab');
+  await expect(menu).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button',{name:'Ikhtisar',exact:true})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute('aria-expanded','false');
+  await menu.click();
   await page.getByRole('button',{name:'Unggah & generate',exact:false}).click();
+  await page.locator('.workflow-batches button').filter({hasText:legacyBatchName}).click();
   await page.getByLabel('Cari pekerjaan').fill('260037');
   await expect(page.locator('table.work-table tbody tr')).toHaveCount(2);
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('account avatar opens the profile and signs out on desktop and mobile',async({page})=>{
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    await signInTestAdmin(page);
+    const avatar=page.getByRole('button',{name:'Profil akun',exact:true});
+    await avatar.focus();
+    await page.keyboard.press('Enter');
+    const profile=page.getByRole('dialog',{name:'Profil akun'});
+    await expect(profile.getByText('ui@arus.test',{exact:true})).toBeVisible();
+    await expect(profile.getByText('Administrator',{exact:true})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profile).toHaveCount(0);
+    await expect(avatar).toBeFocused();
+    await avatar.click();
+    await profile.getByRole('button',{name:'Keluar akun',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Masuk workspace',exact:true})).toBeVisible();
+    expect((await page.request.get('/api/workspace')).status()).toBe(401);
+    expect((await page.context().cookies()).some(cookie=>cookie.name==='arus_session')).toBe(false);
+    await page.reload();
+    await expect(page.getByRole('button',{name:'Masuk workspace',exact:true})).toBeVisible();
+  }
+});
+
+test('sign-in password can be shown and hidden without submitting the form',async({page})=>{
+  await signInTestAdmin(page);
+  expect((await page.request.post('/api/auth/logout',{headers:{'X-Requested-With':'arus'}})).status()).toBe(200);
+  await page.goto('/');
+  await expect(page.getByRole('button',{name:'Masuk workspace',exact:true})).toBeVisible();
+
+  const password=page.getByLabel('Kata sandi',{exact:true});
+  await expect(password).toHaveAttribute('type','password');
+  await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
+  await password.fill('ui-test-password-long');
+  let loginRequests=0;
+  page.on('request',request=>{
+    if(new URL(request.url()).pathname==='/api/auth/login')loginRequests++;
+  });
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    await page.getByRole('button',{name:'Tampilkan kata sandi',exact:true}).click();
+    await expect(password).toHaveAttribute('type','text');
+    await expect(password).toHaveValue('ui-test-password-long');
+    await expect(page.getByRole('button',{name:'Sembunyikan kata sandi',exact:true})).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(password).toHaveAttribute('type','password');
+    await expect(password).toHaveValue('ui-test-password-long');
+  }
+  expect(loginRequests).toBe(0);
+  await page.getByRole('button',{name:'Tampilkan kata sandi',exact:true}).click();
+  await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  expect(loginRequests).toBe(1);
 });

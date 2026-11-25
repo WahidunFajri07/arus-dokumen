@@ -7,7 +7,15 @@ export function Brand({inverse=false}:{inverse?:boolean}) {return <div className
 export function Button({children,variant='primary',loading=false,className='',...props}:ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'secondary'|'ghost'|'danger';loading?:boolean}) {return <button {...props} disabled={props.disabled||loading} className={`button button-${variant} ${className}`}>{loading?<LoaderCircle size={16} className="spin"/>:null}{children}</button>;}
 export function Badge({children,tone='neutral'}:{children:ReactNode;tone?:'neutral'|'green'|'amber'|'red'|'blue'}){return <span className={'badge badge-'+tone}><span className="status-dot"/>{children}</span>;}
 export function StatusBadge({status}:{status:string}) {const map:Record<string,[string,'neutral'|'green'|'amber'|'red'|'blue']>={error:['Perlu dilengkapi','red'],review:['Perlu diperiksa','amber'],ready:['Siap diajukan','blue'],submitted:['Menunggu persetujuan','blue'],approved:['Disetujui','green'],succeeded:['Selesai','green'],queued:['Dalam antrean','neutral'],running:['Diproses','blue'],failed:['Gagal','red'],partial_failed:['Sebagian gagal','amber']};const s=map[status]||[status,'neutral'];return <Badge tone={s[1]}>{s[0]}</Badge>;}
-export function Field({label,hint,children,className=''}:{label:string;hint?:string;children:ReactNode;className?:string}) {const fieldId=useId();const control=isValidElement(children)?cloneElement(children as React.ReactElement<Record<string,unknown>>,{id:fieldId,'aria-describedby':hint?fieldId+'-hint':undefined}):children;return <div className={'field '+className}><label htmlFor={fieldId}>{label}</label>{control}{hint&&<small id={fieldId+'-hint'}>{hint}</small>}</div>;}
+export function Field({label,hint,children,className='',controlAction}:{label:string;hint?:string;children:ReactNode;className?:string;controlAction?:ReactNode}) {
+  const fieldId=useId();
+  const control=isValidElement(children)?cloneElement(children as React.ReactElement<Record<string,unknown>>,{id:fieldId,'aria-describedby':hint?fieldId+'-hint':undefined}):children;
+  return <div className={'field '+className}>
+    <label htmlFor={fieldId}>{label}</label>
+    {controlAction?<div className="field-control">{control}{controlAction}</div>:control}
+    {hint&&<small id={fieldId+'-hint'}>{hint}</small>}
+  </div>;
+}
 export function Modal({title,description,children,onClose,wide=false,footer}:{title:string;description?:string;children:ReactNode;onClose:()=>void;wide?:boolean;footer?:ReactNode}) {
   const ref=useRef<HTMLDivElement>(null),closeRef=useRef(onClose);closeRef.current=onClose;
   useEffect(()=> {

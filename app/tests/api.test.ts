@@ -146,4 +146,11 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   assert.equal(builtInSample.count,10);
   assert.equal(builtInSample.completed,10);
   assert.equal((await request('/imports/sample','POST',{})).res.status,409);
+  assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Cookie:cookie}})).status,403);
+  const logout=await request('/auth/logout','POST',undefined,cookie);
+  assert.equal(logout.res.status,200);
+  assert.match(logout.res.headers.get('set-cookie')??'',/^arus_session=;.*Path=\/.*HttpOnly.*SameSite=Strict/i);
+  assert.equal((await request('/workspace','GET',undefined,cookie)).res.status,401);
+  assert.equal((await request('/auth/session','GET',undefined,cookie)).payload.user,null);
+  assert.equal((await request('/auth/logout','POST',undefined,cookie)).res.status,200);
 });

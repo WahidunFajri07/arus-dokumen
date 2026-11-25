@@ -46,14 +46,20 @@ function sampleAvailable(file=sampleFile()) {
 const modeSchema=z.enum(['paket','pt','stop']);
 function passwordHash(password:string) {const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(password,salt,64).toString('hex');}
 function passwordMatches(password:string,stored:string) {const [salt,digest]=stored.split(':');return timingSafeEqual(scryptSync(password,salt,64),Buffer.from(digest,'hex'));}
+const sessionCookie='arus_session';
+const sessionCookieOptions=()=>({httpOnly:true,sameSite:'strict' as const,secure:process.env.ARUS_HTTPS==='1',path:'/'});
+function sessionToken(req:Request) {
+  const prefix=sessionCookie+'=';
+  return req.headers.cookie?.split(';').map(cookie=>cookie.trim()).find(cookie=>cookie.startsWith(prefix))?.slice(prefix.length);
+}
 function login(res:Response,user:User) {
   const token=randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token),user.id,Date.now()+8*3600000);
-  res.cookie('arus_session',token,{httpOnly:true,sameSite:'strict',secure:process.env.ARUS_HTTPS==='1',maxAge:8*3600000,path:'/'});
+  res.cookie(sessionCookie,token,{...sessionCookieOptions(),maxAge:8*3600000});
   return user;
 }
 function current(req:Request) {
-  const token=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('arus_session='))?.slice(13);
+  const token=sessionToken(req);
   if(!token) return;
   const row=db.prepare('SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token=? AND sessions.expires>?').get(hash(token),Date.now()) as any;
   return row?publicUser(row):undefined;
@@ -88,8 +94,13 @@ app.post('/api/auth/login',wrap((req,res)=> {
   audit(row.id,'account.login',row.id);
   res.json({user:login(res,publicUser(row))});
 }));
+app.post('/api/auth/logout',wrap((req,res)=>{
+  const token=sessionToken(req);
+  if(token)db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token));
+  res.clearCookie(sessionCookie,sessionCookieOptions());
+  res.json({ok:true});
+}));
 app.use('/api',(req,_res,next)=>{const user=current(req);if(!user)return next(fail(401,'Sesi berakhir. Silakan masuk kembali.'));req.user=user;next();});
-app.post('/api/auth/logout',(req,res)=>{const token=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('arus_session='))?.slice(13);if(token)db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token));res.clearCookie('arus_session');res.json({ok:true});});
 function accessibleWork(req:Request,recordId:string) {
   const work=getWork(recordId);
   if(!work||!canAccess(req.user,work.raw.ulp)) throw fail(404,'Pekerjaan tidak ditemukan.');
