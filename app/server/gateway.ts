@@ -1,7 +1,7 @@
 import { createServer, request } from 'node:http';
 const port=Number(process.env.ARUS_PORT||5173);
 const gateway=createServer((req,res)=> {
-  const targetPort=req.url?.startsWith('/api/')?Number(process.env.ARUS_API_PORT||3001):Number(process.env.ARUS_WEB_PORT||5175);
+  const targetPort=req.url?.startsWith('/api/')?Number(process.env.ARUS_API_PORT||3002):Number(process.env.ARUS_WEB_PORT||5175);
   const upstream=request({hostname:'127.0.0.1',port:targetPort,path:req.url,method:req.method,headers:req.headers},response=> {
     res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
   });

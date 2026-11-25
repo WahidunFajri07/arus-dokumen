@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Profile, Template, User, Work } from '../shared/domain.ts';
 import { canAccess, UNITS } from '../shared/domain.ts';
@@ -8,7 +9,8 @@ import {ORIGINAL_LAYOUTS} from '../shared/original-layouts.ts';
 import {CIRI_LAYOUTS} from '../shared/ciri-layouts.ts';
 import {CIRI_FIX,CIRI_TEMPLATE_IDS,clearCiriTitlesFromNames} from '../shared/ciri-fix.ts';
 
-export const dataDir = path.resolve(process.env.ARUS_DATA_DIR || 'data');
+const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const dataDir = path.resolve(appRoot, process.env.ARUS_DATA_DIR || 'data');
 mkdirSync(dataDir, { recursive: true });
 mkdirSync(path.join(dataDir,'uploads'), { recursive: true });
 mkdirSync(path.join(dataDir,'artifacts'), { recursive: true });

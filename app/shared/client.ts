@@ -1,5 +1,6 @@
 import type { WorkView, Profile, Template, User } from './domain';
 import {workLabel} from './domain';
+import {apiErrorMessage} from './client-errors.ts';
 export type Batch={id:string;name:string;sheet:string;created:string;excluded:number;hash:string};
 export type JobView={id:string;created:string;status:string;mode:string;completed:number;total:number;items:{status:string;error?:string;work:{id:string;wo:string;customer:string;ulp:string}}[]};
 export type Numbering={pt:string;stop:string;width:number;confirmed:boolean};
@@ -11,7 +12,7 @@ export async function api<T=any>(url:string,options:RequestInit={}):Promise<T> {
   headers.set('X-Requested-With','arus');
   if(options.body&&!(options.body instanceof FormData))headers.set('Content-Type','application/json');
   const response=await fetch('/api'+url,{...options,headers,credentials:'same-origin'});
-  if(!response.ok){const data=await response.json().catch(()=>({error:'Koneksi gagal. Coba kembali.'})) as {error?:string};throw Object.assign(new Error(data.error||'Permintaan gagal.'),{status:response.status});}
+  if(!response.ok){const data=await response.json().catch(()=>({error:'Koneksi gagal. Coba kembali.'}));throw Object.assign(new Error(apiErrorMessage(data)),{status:response.status});}
   return response.json() as Promise<T>;
 }
 export const post=<T=any>(url:string,body:unknown={})=>api<T>(url,{method:'POST',body:JSON.stringify(body)});
