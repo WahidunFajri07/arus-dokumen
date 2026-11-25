@@ -1,6 +1,7 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {workSampleWorkbook} from '../server/work-sample.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-sequences-'));process.env.ARUS_DATA_DIR=scratch;
@@ -11,7 +12,7 @@ async function request(url:string,method='GET',body?:any){const r=await fetch(ba
 after(async()=>{await new Promise<void>(r=>server.close(()=>r()));db.close();rmSync(scratch,{recursive:true,force:true});});
 test('numbering continues independently by ULP, kind and year; hidden jobs and changed months retain numbers',async()=>{
  const setup=await request('/auth/setup','POST',{name:'SEQUENCE ADMIN UJI',email:'seq@arus.test',password:'sequence-test-password'});cookie=setup.r.headers.get('set-cookie')!.split(';')[0];const user=setup.data.user;
- const bytes=readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx'),sheet=inspectBook(bytes).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,bytes,'DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);
+ const bytes=workSampleWorkbook(),sheet=inspectBook(bytes).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,bytes,'DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);
  for(const p of profiles())db.prepare('UPDATE profiles SET data=? WHERE id=?').run(JSON.stringify({...p,confirmed:true,code:'CODE-'+p.ulp}),p.id);
  await ok('/admin/numbering','PUT',{pt:'{seq}.BA.PT/ULP-{code}/{month}/{year}',stop:'{seq}.BA.STOP/ULP-{code}/{month}/{year}',width:3,confirmed:true});
  const works=records();for(const w of works){w.supplement.datePT='2026-11-01';w.supplement.dateSTOP='2026-11-02';saveWork(w);}

@@ -1,12 +1,17 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,existsSync,utimesSync} from 'node:fs';
+import {mkdtempSync,rmSync,existsSync,utimesSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type {WorkView} from '../shared/domain.ts';
+import {legacyWorkWorkbook} from './fixtures/workbooks.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-api-'));
 process.env.ARUS_DATA_DIR=scratch;
+process.env.ARUS_SAMPLE_ENABLED='1';
+const samplePath=path.join(scratch,'workbook-uji.xlsx');
+writeFileSync(samplePath,legacyWorkWorkbook());
+process.env.ARUS_SAMPLE_FILE=samplePath;
 const {app}=await import('../server/api.ts');
 const {db}=await import('../server/store.ts');
 const server=app.listen(0,'127.0.0.1');
@@ -20,15 +25,25 @@ async function request(url:string,method='GET',body?:unknown,session=cookie) {
 }
 async function ok(url:string,method='GET',body?:unknown) {const result=await request(url,method,body);assert.equal(result.res.status,200,JSON.stringify(result.payload));return result.payload;}
 after(async()=>{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));db.close();rmSync(scratch,{recursive:true,force:true});});
-test('full API lifecycle: auth, actual import, master, approvals, PDFs, ZIP, idempotency, scope, invalidation',async()=> {
+test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, idempotency, scope, invalidation',async()=> {
   assert.equal((await request('/workspace')).res.status,401);
   const setup=await request('/auth/setup','POST',{name:'ADMIN UJI',email:'admin@arus.test',password:'test-password-long'});
   assert.equal(setup.res.status,200);cookie=setup.res.headers.get('set-cookie')!.split(';')[0];
   assert.equal((await request('/auth/setup','POST',{name:'SECOND ADMIN',email:'second@arus.test',password:'test-password-long'})).res.status,409);
   assert.equal((await fetch(base+'/imports/sample',{method:'POST',headers:{Cookie:cookie}})).status,403);
+  process.env.ARUS_SAMPLE_ENABLED='0';
+  assert.equal((await ok('/workspace')).sampleAvailable,false);
+  assert.equal((await request('/imports/sample','POST',{})).res.status,404);
+  process.env.ARUS_SAMPLE_ENABLED='1';
+  process.env.ARUS_SAMPLE_FILE=path.join(scratch,'file-tidak-ada.xlsx');
+  assert.equal((await ok('/workspace')).sampleAvailable,false);
+  assert.equal((await request('/imports/sample','POST',{})).res.status,404);
+  process.env.ARUS_SAMPLE_FILE=samplePath;
+  assert.equal((await ok('/workspace')).sampleAvailable,true);
   const imported=await ok('/imports/sample','POST',{});assert.equal(imported.count,346);
   let ws=await ok('/workspace');
   assert.equal(ws.records.length,346);
+  assert.equal(ws.batches[0].name,'workbook-uji.xlsx');
   assert.equal(ws.records.filter((r:WorkView)=>r.issues.some(i=>['V-05','V-07','V-08'].includes(i.code))).length,22);
   assert.equal((await request('/imports/sample','POST',{})).res.status,409);
   const duplicate=ws.records.filter((r:WorkView)=>r.raw.wo==='260037');assert.equal(duplicate.length,2);assert.notEqual(duplicate[0].id,duplicate[1].id);
@@ -125,4 +140,10 @@ test('full API lifecycle: auth, actual import, master, approvals, PDFs, ZIP, ide
   assert.equal((await fetch(base+'/files/'+oldFile.id,{headers:{Cookie:cookie}})).status,410);
   assert.equal((await fetch(base+'/jobs/'+a.id+'/download',{headers:{Cookie:cookie}})).status,410);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,6);
+  delete process.env.ARUS_SAMPLE_FILE;
+  assert.equal((await ok('/workspace')).sampleAvailable,true);
+  const builtInSample=await ok('/imports/sample','POST',{});
+  assert.equal(builtInSample.count,10);
+  assert.equal(builtInSample.completed,10);
+  assert.equal((await request('/imports/sample','POST',{})).res.status,409);
 });

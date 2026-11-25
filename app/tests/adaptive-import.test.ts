@@ -1,11 +1,12 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
 import {validate} from '../shared/domain.ts';
 import {sharedSetupGroups} from '../shared/workflow.ts';
+import {legacyWorkWorkbook} from './fixtures/workbooks.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-adaptive-'));process.env.ARUS_DATA_DIR=scratch;
 const {app}=await import('../server/api.ts');
 const {db,records}=await import('../server/store.ts');
@@ -78,7 +79,7 @@ test('missing source references do not mean zero or remove final document requir
   const views=records().map(w=>({...w,issues:validate(w,{templates:[],duplicate:false,mode:'pt'}),status:'error' as const}));
   const groups=sharedSetupGroups(views);assert.equal(groups.length,2);assert.equal(groups.find(g=>g.ulp==='CIREBON KOTA')!.count,2);assert.equal(groups.find(g=>g.kind==='pt')!.count,2);
   const nonnumeric={...work,raw:{...work.raw,jtr:'tidak jelas',startDate:'2026-02-30'}};const invalid=validate(nonnumeric,{templates:[],duplicate:false,mode:'pt'});assert(invalid.some(i=>i.code==='V-09'&&i.field==='jtr'));assert(invalid.some(i=>i.code==='V-11'&&i.field==='startDate'));
-  const bytes=readFileSync('../WO 2026.xlsx'),s=inspectBook(bytes).sheets.find(s=>s.name==='Sheet1 (2)')!;assert.equal(parseWorks(bytes,s.name,s.mapping,s.headerRow).parsed.length,346);
+  const bytes=legacyWorkWorkbook(),s=inspectBook(bytes).sheets.find(s=>s.name==='Sheet1 (2)')!;assert.equal(parseWorks(bytes,s.name,s.mapping,s.headerRow).parsed.length,346);
 });
 
 test('letter corrections preserve Excel and master baselines across saves, audit changes and support legacy records',async()=>{

@@ -1,9 +1,10 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
+import {legacyTemplateWorkbook} from './fixtures/workbooks.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-master-'));process.env.ARUS_DATA_DIR=scratch;
 const {app}=await import('../server/api.ts'),{db,templates,profiles}=await import('../server/store.ts');
 const {sampleExcel,sampleWord,sampleProfiles,sampleSnapshot}=await import('../server/master-samples.ts');
@@ -18,7 +19,7 @@ async function upload(bytes:Buffer,name:string,session=cookie){const body=new Fo
 after(async()=>{await new Promise<void>(r=>server.close(()=>r()));db.close();rmSync(scratch,{recursive:true,force:true});});
 test('Excel and Word templates: private drafts, mapped dummy proof, activation, version protection and actual rendering',async()=>{
  const setup=await request('/auth/setup','POST',{name:'MASTER ADMIN UJI',email:'master@arus.test',password:'master-test-password'});cookie=setup.r.headers.get('set-cookie')!.split(';')[0];
- const original=inspectMaster(readFileSync('../contoh FORM BA STOP .cirebon (1).xls'),'contoh.xls');assert(original.sheets.some(s=>s.name==='BASTOP CAB'&&s.areas.length>=2));
+ const original=inspectMaster(legacyTemplateWorkbook(),'contoh.xls');assert(original.sheets.some(s=>s.name==='BASTOP CAB'&&s.areas.length>=2));
  for(const [kind,bytes,name] of [['pt',sampleExcel('pt'),'template.xlsx'],['stop',await sampleWord('stop'),'template.docx']] as const){
   const uploaded=await upload(bytes,name);assert.equal(uploaded.r.status,200,JSON.stringify(uploaded.data));
   const layout=uploaded.data.layout||await ok('/master-files/layout','POST',{uploadId:uploaded.data.uploadId,sheet:uploaded.data.sheets[0].name,range:uploaded.data.sheets[0].range.includes(':')?uploaded.data.sheets[0].range:uploaded.data.sheets[0].range+':'+uploaded.data.sheets[0].range});

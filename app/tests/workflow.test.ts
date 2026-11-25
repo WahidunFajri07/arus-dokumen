@@ -1,11 +1,12 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
 import {nextTask,issueGroup} from '../shared/workflow.ts';
 import {validate} from '../shared/domain.ts';
+import {workSampleWorkbook} from '../server/work-sample.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-workflow-'));process.env.ARUS_DATA_DIR=scratch;
 const {app}=await import('../server/api.ts');
 const {db,records}=await import('../server/store.ts');
@@ -13,10 +14,10 @@ const {completeFromCompanions}=await import('../server/companions.ts');
 const {readBook}=await import('../server/importer.ts');
 const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
 const base=`http://127.0.0.1:${(server.address() as any).port}/api`;let cookie='';
-const source=readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx');
+const source=workSampleWorkbook();
 async function req(url:string,method='GET',body?:unknown){const response=await fetch(base+url,{method,headers:{Cookie:cookie,'X-Requested-With':'arus',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {response,data:await response.json() as any};}
 async function ok(url:string,method='GET',body?:unknown){const result=await req(url,method,body);assert.equal(result.response.status,200,JSON.stringify(result.data));return result.data;}
-async function upload(includeCompanions:boolean){const form=new FormData();form.append('file',new Blob([source]),'DUMMY.xlsx');const response=await fetch(base+'/imports/inspect',{method:'POST',headers:{Cookie:cookie,'X-Requested-With':'arus'},body:form});assert.equal(response.status,200);const inspected=await response.json() as any;assert.equal(inspected.companions.length,2);const main=inspected.sheets.find((s:any)=>s.name==='DATA DUMMY');return ok('/imports','POST',{uploadId:inspected.id,sheet:main.name,headerRow:main.headerRow,mapping:main.mapping,includeCompanions});}
+async function upload(includeCompanions:boolean){const form=new FormData();form.append('file',new Blob([new Uint8Array(source)]),'DUMMY.xlsx');const response=await fetch(base+'/imports/inspect',{method:'POST',headers:{Cookie:cookie,'X-Requested-With':'arus'},body:form});assert.equal(response.status,200);const inspected=await response.json() as any;assert.equal(inspected.companions.length,2);const main=inspected.sheets.find((s:any)=>s.name==='DATA DUMMY');return ok('/imports','POST',{uploadId:inspected.id,sheet:main.name,headerRow:main.headerRow,mapping:main.mapping,includeCompanions});}
 after(async()=>{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));db.close();rmSync(scratch,{recursive:true,force:true});});
 test('guided import reads companion data without confirming assets, officials, profiles, or templates',async()=>{
   const setup=await req('/auth/setup','POST',{name:'WORKFLOW ADMIN UJI',email:'flow@arus.test',password:'workflow-test-password'});cookie=setup.response.headers.get('set-cookie')!.split(';')[0];

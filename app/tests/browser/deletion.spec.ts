@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
-import {readFileSync} from 'node:fs';
 import * as XLSX from 'xlsx';
+import {workSampleWorkbook} from '../../server/work-sample.ts';
 test('hapus impor: cancel, individual, selected records and complete batch',async({page})=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/');await expect(page.locator('.auth-form h2')).toBeVisible();
@@ -10,7 +10,7 @@ test('hapus impor: cancel, individual, selected records and complete batch',asyn
   await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
   await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
-  await page.locator('input[type=file]').setInputFiles({name:`e2e-hapus-dummy-${Date.now()}.xlsx`,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx')});
+  await page.locator('input[type=file]').setInputFiles({name:`e2e-hapus-dummy-${Date.now()}.xlsx`,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workSampleWorkbook()});
   await expect(page.getByRole('dialog',{name:'Periksa sumber data'})).toBeVisible();
   await page.getByRole('button',{name:'Konfirmasi & impor'}).click();
   await expect(page.getByText('10 kandidat',{exact:false})).toBeVisible();

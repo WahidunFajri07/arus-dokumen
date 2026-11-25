@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
+import {openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
 test('master files: Excel and DOCX proof activation, protected profile comparison, and numbering choices',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');await expect(page.locator('.auth-form h2')).toBeVisible();await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
+ await signInTestAdmin(page);
  await page.getByRole('button',{name:'Template & master',exact:true}).click();
  for(const [kind,format] of [['pt','excel'],['stop','docx']] as const){
   const response=await page.request.get(`/api/master-files/example?format=${format}&kind=${kind}`);expect(response.status()).toBe(200);const bytes=await response.body();
@@ -47,6 +48,7 @@ test('master files: Excel and DOCX proof activation, protected profile compariso
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);await page.screenshot({path:'../docs/screenshots/11-impor-profil-mobile.png',fullPage:true});await page.setViewportSize({width:1440,height:1000});
  await importDialog.getByRole('button',{name:'Periksa di formulir profil',exact:true}).click();await expect(page.getByRole('dialog',{name:'Profil ULP CIREBON KOTA',exact:true})).toBeVisible();await expect(page.getByLabel('Nama kantor / tempat BA',{exact:true})).toHaveValue('KANTOR DUMMY');await expect(page.getByRole('checkbox',{name:/Saya mengesahkan identitas/})).not.toBeChecked();await page.keyboard.press('Escape');
  const after=await(await page.request.get('/api/workspace')).json();expect(after.profiles.find((p:any)=>p.id===old.id)).toEqual(old);
- await page.getByRole('button',{name:'Unggah & generate',exact:false}).click();await page.locator('.workflow-batches button').filter({hasText:'WO 2026.xlsx'}).first().click();await page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true}).check();await page.getByRole('button',{name:'Atur nomor surat',exact:true}).click();await expect(page.getByLabel('Cara penomoran',{exact:true})).toHaveValue('continue');await page.getByLabel('Cara penomoran',{exact:true}).selectOption('manual');await expect(page.getByLabel('Nomor urut awal PT',{exact:true})).toBeVisible();await page.getByLabel('Cara penomoran',{exact:true}).selectOption('excel');await expect(page.getByLabel('Nomor urut awal PT',{exact:true})).toHaveCount(0);await page.keyboard.press('Escape');
+ await openLegacyBatch(page);
+ await page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true}).check();await page.getByRole('button',{name:'Atur nomor surat',exact:true}).click();await expect(page.getByLabel('Cara penomoran',{exact:true})).toHaveValue('continue');await page.getByLabel('Cara penomoran',{exact:true}).selectOption('manual');await expect(page.getByLabel('Nomor urut awal PT',{exact:true})).toBeVisible();await page.getByLabel('Cara penomoran',{exact:true}).selectOption('excel');await expect(page.getByLabel('Nomor urut awal PT',{exact:true})).toHaveCount(0);await page.keyboard.press('Escape');
  expect(errors).toEqual([]);
 });

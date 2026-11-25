@@ -1,0 +1,12 @@
+#!/bin/sh
+# Aktifkan di setiap clone: git config --local core.hooksPath .githooks
+# Pemeriksaan ini juga dijalankan oleh git commit --no-verify.
+
+if ! spreadsheets=$(git ls-files --cached --deduplicate -- ':(icase,glob)**/*.xlsx'); then
+  exit 1
+fi
+
+if [ -n "$spreadsheets" ]; then
+  printf '%s\n' 'Commit dibatalkan. Keluarkan file XLSX berikut dari staging:' "$spreadsheets" >&2
+  exit 1
+fi

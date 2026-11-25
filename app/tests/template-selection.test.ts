@@ -1,6 +1,7 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {workSampleWorkbook} from '../server/work-sample.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -18,7 +19,7 @@ test('active variants supply profile proposals and persisted process selections;
  async function create(label:string){const b=XLSX.read(sampleExcel('pt'),{type:'buffer'}),p=XLSX.read(sampleProfiles(),{type:'buffer'});b.Sheets['BA PT'].A1.v='{{perusahaan}} / TEMPLATE '+label;delete b.Sheets['BA PT'].A1.w;p.Sheets.PROFIL.E2.v='KANTOR DUMMY '+label;delete p.Sheets.PROFIL.E2.w;XLSX.utils.book_append_sheet(b,p.Sheets.PROFIL,'PROFIL');const bytes=XLSX.write(b,{type:'buffer',bookType:'xlsx'}),body=new FormData();body.append('file',new Blob([new Uint8Array(bytes)]),`TEMPLATE-${label}.xlsx`);const uploaded=await fetch(base+'/master-files/inspect',{method:'POST',headers:{Cookie:cookie,'X-Requested-With':'arus'},body});assert.equal(uploaded.status,200);const info=await uploaded.json() as any,layout=await ok('/master-files/layout','POST',{uploadId:info.uploadId,sheet:'BA PT',range:info.sheets[0].range});const draft=await ok('/template-drafts','POST',{kind:'pt',title:'TEMPLATE PROSES DUMMY '+label,layout});await fetch(base+`/template-drafts/${draft.id}/preview`,{headers:{Cookie:cookie}});return ok('/templates/pt/activate','POST',{draftId:draft.id,proofHash:draft.hash,baseVersion:draft.baseVersion,confirmed:true});}
  const profileBefore=JSON.stringify((await ok('/workspace')).profiles),a=await create('A'),b=await create('B');assert.notEqual(a.id,b.id);let ws=await ok('/workspace');assert(ws.templateOptions.find((t:any)=>t.id===a.id).active);assert(ws.templateOptions.find((t:any)=>t.id===b.id).active);assert.equal(JSON.stringify(ws.profiles),profileBefore);assert.equal(ws.templateOptions.find((t:any)=>t.id===b.id).profileSuggestions[0].fields.office,'KANTOR DUMMY B');
  const legacy={...a};delete legacy.profileSuggestions;saveTemplate(legacy);ws=await ok('/workspace');assert.equal(ws.templateOptions.find((t:any)=>t.id===a.id).profileSuggestions[0].fields.office,'KANTOR DUMMY A');
- const bytes=readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx'),sheet=inspectBook(bytes).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,bytes,'DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);let work=records()[0];
+ const bytes=workSampleWorkbook(),sheet=inspectBook(bytes).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,bytes,'DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);let work=records()[0];
  const profile=ws.profiles.find((p:any)=>p.ulp===work.raw.ulp),{id:profileId,version,...profileBody}=profile,s=work.supplement;
  const sourceProfile={...profileBody,office:'KANTOR DUMMY A',city:'KOTA DUMMY',code:'DUMMY',validFrom:'2026-01-01',validUntil:'2026-12-31',confirmed:true,unitsConfirmed:true,officials:[{role:'maker',name:s.makerName,title:s.makerTitle,validFrom:'2026-01-01',validUntil:'2026-12-31'}],pendingTemplateSource:{id:a.id,version:a.version}};
  await ok('/profiles/'+profileId,'PUT',sourceProfile);work=records()[0];await ok('/records/'+work.id,'PATCH',{revision:work.revision,assets:work.assets,assetsConfirmed:true});work=records()[0];

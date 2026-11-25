@@ -1,6 +1,7 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {workSampleWorkbook} from '../server/work-sample.ts';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,7 @@ test('template CRUD: saved edits, stale proof/version protection, deletion, rest
  const activation={draftId:draft.id,proofHash:updated.hash,baseVersion:1,confirmed:true};assert.equal((await request('/templates/pt/activate','POST',activation)).r.status,409);
  const proof=await fetch(base+`/template-drafts/${draft.id}/preview`,{headers:{Cookie:cookie}});assert.equal(proof.status,200);const active=await ok('/templates/pt/activate','POST',activation);assert.equal(active.title,'TEMPLATE CRUD DIUBAH');
  assert.equal((await request('/templates/pt','PUT',{title:'JUDUL DARI FORM USANG',active:true,expectedVersion:1})).r.status,409);
- const body=readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx'),sheet=inspectBook(body).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,body,'CRUD DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);
+ const body=workSampleWorkbook(),sheet=inspectBook(body).sheets.find(s=>s.name==='DATA DUMMY')!;commitImport(user,body,'CRUD DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);
  const snapshot=sampleSnapshot(active);snapshot.work.id=records()[0].id;const jobId=id(),fileId=id(),filePath=path.join(scratch,'artifacts',fileId+'.pdf'),bytes=await renderPDF(snapshot,'pt',true);writeFileSync(filePath,bytes);
  const job={id:jobId,owner:user.id,created:now(),status:'succeeded',mode:'pt',completed:1,total:1,items:[{status:'succeeded',snapshot}]};db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(jobId,user.id,id(),job.status,job.created,JSON.stringify(job));db.prepare('INSERT INTO reservations VALUES(?,?,?,?,?,?,?)').run(id(),'DUMMY','pt',snapshot.work.supplement.numberPT,snapshot.work.id,1,jobId);db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?,?,?)').run(fileId,jobId,snapshot.work.id,'pt',filePath,'CRUD-DUMMY.pdf',hash(bytes));
  const runningId=id(),running={...job,id:runningId,status:'running',items:[{status:'pending',snapshot}]};db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(runningId,user.id,id(),running.status,now(),JSON.stringify(running));const revisions=records().map(w=>w.revision);

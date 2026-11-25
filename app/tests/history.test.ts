@@ -1,6 +1,7 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs';
+import {workSampleWorkbook} from '../server/work-sample.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-history-'));process.env.ARUS_DATA_DIR=scratch;
@@ -14,7 +15,7 @@ async function ok(url:string,method='GET',body?:unknown,session=cookie){const re
 after(async()=>{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));db.close();rmSync(scratch,{recursive:true,force:true});});
 test('history deletion is personal, persistent, atomic, authorized and preserves documents and numbers',async()=>{
   const setup=await request('/auth/setup','POST',{name:'HISTORY ADMIN UJI',email:'history@arus.test',password:'history-test-password'});cookie=setup.response.headers.get('set-cookie')!.split(';')[0];const user=setup.data.user;
-  const bytes=readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx'),inspected=inspectBook(bytes),sheet=inspected.sheets.find(s=>s.name==='DATA DUMMY')!;
+  const bytes=workSampleWorkbook(),inspected=inspectBook(bytes),sheet=inspected.sheets.find(s=>s.name==='DATA DUMMY')!;
   commitImport(user,bytes,'HISTORY DUMMY.xlsx',sheet.name,sheet.mapping,sheet.headerRow,true);
   const works=records();
   function fixture(work:typeof works[number],status:string,complete=0){

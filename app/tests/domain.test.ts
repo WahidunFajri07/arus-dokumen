@@ -1,18 +1,19 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {formatVolume,validDate,numberValue,csvCell} from '../shared/domain.ts';
+import {legacyWorkWorkbook,legacyTemplateWorkbook} from './fixtures/workbooks.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-domain-'));
 process.env.ARUS_DATA_DIR=scratch;
 const {inspectBook,parseWorks,readBook,inspectSheet}=await import('../server/importer.ts');
 const {db}=await import('../server/store.ts');
 after(()=>{db.close();rmSync(scratch,{recursive:true,force:true});});
-const file=readFileSync('../WO 2026.xlsx');
+const file=legacyWorkWorkbook();
 const digest=createHash('sha256').update(file).digest('hex');
-test('actual workbook: merged headers, 346 candidates, footer excluded, hidden sheet not selected',()=>{
+test('XLSX workbook: merged headers, 346 candidates, footer excluded, hidden sheet not selected',()=>{
   const result=inspectBook(file);
   assert.equal(result.suggestedSheet,'Sheet1 (2)');
   assert.equal(result.sheets.find(s=>s.name==='Sheet1')!.hidden,true);
@@ -29,10 +30,10 @@ test('actual workbook: merged headers, 346 candidates, footer excluded, hidden s
   assert.equal(data.parsed[0].raw.startDate,'2026-01-02');
   assert.equal(data.parsed[0].raw.endDate,'2026-02-01');
   assert.equal(data.parsed[0].raw.jtm,0.19766666666666666);
-  assert.equal(createHash('sha256').update(readFileSync('../WO 2026.xlsx')).digest('hex'),digest);
+  assert.equal(createHash('sha256').update(file).digest('hex'),digest);
 });
 test('real XLS is readable and error values are preserved',()=>{
-  const bytes=readFileSync('../contoh FORM BA STOP .cirebon (1).xls');
+  const bytes=legacyTemplateWorkbook();
   const book=readBook(bytes);
   assert.equal(book.SheetNames.length,5);
   assert.equal(book.Sheets['BASTOP CAB'].F84.w,'#REF!');

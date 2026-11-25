@@ -1,21 +1,11 @@
 import {test,expect} from '@playwright/test';
-test('workspace: login, actual Excel, PDF preview, validation, mapping, navigation, and mobile',async({page})=> {
+import {legacyWorkWorkbook} from '../fixtures/workbooks.ts';
+import {openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
+test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and mobile',async({page})=> {
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('/');
-  await expect(page.locator('.auth-form h2')).toBeVisible();
-  const isSetup=await page.getByRole('heading',{name:'Siapkan ruang kerja Anda.'}).isVisible().catch(()=>false);
-  if(isSetup)await page.getByLabel('Nama lengkap',{exact:true}).fill('PENGGUNA UJI UI');
-  await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
-  await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
-  await page.getByRole('button',{name:isSetup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
-  if(await page.getByRole('button',{name:'Coba dengan file contoh',exact:false}).isVisible())await page.getByRole('button',{name:'Coba dengan file contoh',exact:false}).click();
-  else await page.getByRole('button',{name:'Unggah & generate',exact:false}).click();
-  await expect(page.getByRole('heading',{name:/Dari data menjadi/})).toBeVisible();
-  if(await page.locator('.workflow-batches').isVisible())await page.locator('.workflow-batches button').filter({hasText:'WO 2026.xlsx'}).first().click();
-  await page.getByLabel('Batch data',{exact:true}).selectOption({label:'WO 2026.xlsx'});
-  await expect(page.getByText('346 kandidat',{exact:false})).toBeVisible();
+  await signInTestAdmin(page);
+  await openLegacyBatch(page);
   await page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true}).check();
   await page.getByRole('button',{name:'Lanjut: periksa surat',exact:true}).click();
   await expect.poll(()=>page.locator('canvas').evaluate((c:HTMLCanvasElement)=>c.width)).toBeGreaterThan(600);
@@ -23,7 +13,7 @@ test('workspace: login, actual Excel, PDF preview, validation, mapping, navigati
   await page.screenshot({path:'../docs/screenshots/06-periksa-surat.png',fullPage:true});
   await page.getByRole('button',{name:'Kembali: lengkapi isian',exact:true}).click();
   await page.screenshot({path:'../docs/screenshots/02-unggah-validasi-desktop.png',fullPage:true});
-  await page.locator('input[type=file]').setInputFiles('../WO 2026.xlsx');
+  await page.locator('input[type=file]').setInputFiles({name:'pemetaan-uji.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:legacyWorkWorkbook()});
   await expect(page.getByRole('dialog',{name:'Periksa sumber data'})).toBeVisible();
   await expect(page.getByLabel('Sheet sumber',{exact:true})).toHaveValue('Sheet1 (2)');
   await page.getByLabel('Tampilkan sheet tersembunyi').check();

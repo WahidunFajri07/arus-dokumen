@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
-import {readFileSync} from 'node:fs';
 import * as XLSX from 'xlsx';
+import {workSampleWorkbook} from '../../server/work-sample.ts';
 test('guided flow: companion import, targeted setup, asset review, approval and PDF download',async({page})=>{
   await page.goto('/');await expect(page.locator('.auth-form h2')).toBeVisible();
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
@@ -9,7 +9,7 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   const {id:profileId,version,...draftProfile}=initial.profiles.find((p:any)=>p.ulp==='CIREBON KOTA');
   expect((await page.request.put('/api/profiles/'+profileId,{headers:{'X-Requested-With':'arus'},data:{...draftProfile,confirmed:false,officials:[]}})).status()).toBe(200);
   for(const template of initial.templates)expect((await page.request.put('/api/templates/'+template.kind,{headers:{'X-Requested-With':'arus'},data:{title:template.title,active:false}})).status()).toBe(200);
-  const token=String(Date.now()),book=XLSX.read(readFileSync('../FORM_BA_STOP_DUMMY_10_BARIS.xlsx'),{type:'buffer'});
+  const token=String(Date.now()),book=XLSX.read(workSampleWorkbook(),{type:'buffer'});
   for(const sheet of Object.values(book.Sheets))for(const [coordinate,cell] of Object.entries(sheet))if(!coordinate.startsWith('!')&&typeof cell.v==='string'){
     cell.v=cell.v.replace(/DUMMY-WO-2026-/g,`DUMMY-WO-${token}-`).replace(/\.BA.PT\//g,`.BA.PT-UJI${token}/`).replace(/\.BA.STOP\//g,`.BA.STOP-UJI${token}/`);delete cell.w;
   }

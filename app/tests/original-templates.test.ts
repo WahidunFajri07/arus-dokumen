@@ -1,11 +1,11 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-original-'));process.env.ARUS_DATA_DIR=scratch;
-const {app}=await import('../server/api.ts'),{db,templateOptions,templates,hash}=await import('../server/store.ts');
+const {app}=await import('../server/api.ts'),{db,templateOptions,templates}=await import('../server/store.ts');
 const {templateSourceMark,templateProblems,templateOptionLabel}=await import('../shared/templates.ts');
 const {renderPDF}=await import('../server/pdf.ts'),{sampleSnapshot}=await import('../server/master-samples.ts');
 const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -15,8 +15,7 @@ after(async()=>{await new Promise<void>(r=>server.close(()=>r()));db.close();rmS
 
 test('two new ASLI built-ins preserve source blocks, render complete one-page forms and retain existing defaults',async()=>{
  // Built-ins retain the recorded source version even if the local workbook is replaced.
- const sourceBefore=hash(readFileSync('../contoh FORM BA STOP .cirebon (1).xls'));
- const originalHash=JSON.parse(readFileSync('../docs/VERIFIKASI_SUMBER.json','utf8')).file_sumber.find((f:any)=>f.nama==='contoh FORM BA STOP .cirebon (1).xls').sha256;
+ const originalHash='658918a07c8b19252079e5907243658f1714bb28cdb2d840febc79c63fd01ff3';
  assert.deepEqual(templates().map(t=>[t.id,t.active]),[['default-pt',false],['default-stop',false]]);
  const originals=templateOptions().filter(t=>templateSourceMark(t)==='ASLI');assert.equal(originals.length,2);
  for(const t of originals){
@@ -35,7 +34,6 @@ test('two new ASLI built-ins preserve source blocks, render complete one-page fo
  const extended=await getDocument({data:new Uint8Array(await renderPDF(snapshot,'pt',true)),useSystemFonts:true}).promise;const extendedText=(await(await extended.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');assert.match(extendedText,/SKTM : 0,25 KMS/);await extended.destroy();
  snapshot.work.assets.find(a=>a.type==='SUTM')!.state='unknown';await renderPDF(snapshot,'pt',true); // Unused types do not need individual confirmation.
  snapshot.work.assets.find(a=>a.type==='SUTR')!.state='unknown';await assert.rejects(()=>renderPDF(snapshot,'pt',true),/V-15/);
- assert.equal(hash(readFileSync('../contoh FORM BA STOP .cirebon (1).xls')),sourceBefore);
 });
 
 test('ASLI activation, editing round trip and deleted source templates survive restart without resetting choices',async()=>{

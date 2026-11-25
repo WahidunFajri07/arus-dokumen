@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import helmet from 'helmet';
 import archiver from 'archiver';
-import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -26,6 +26,7 @@ import {publicTemplate} from './template-catalogue.ts';
 import {usedSequences,scopeFor,sequenceFor,formatNumber} from './sequences.ts';
 import {allowsNoInstalledAssets,ciriDateAndNumber,usesCiriSource} from '../shared/ciri-fix.ts';
 import {assetConfirmationProblems,hasAssetEvidence} from '../shared/asset-scope.ts';
+import {workSampleName,workSampleWorkbook} from './work-sample.ts';
 
 declare global { namespace Express { interface Request { user: User } } }
 export const app=express();
@@ -36,6 +37,12 @@ const wrap=(fn:(req:Request,res:Response)=>any)=>(req:Request,res:Response,next:
 const fail=(status:number,message:string)=>Object.assign(new Error(message),{status});
 const requireRole=(role:'admin'|'reviewer'|'operator')=>(req:Request,_res:Response,next:NextFunction)=>allowed(req.user,role)?next():next(fail(403,'Akun tidak memiliki kewenangan untuk aksi ini.'));
 const safeName=(value:string)=>value.replace(/[^a-zA-Z0-9_. -]/g,'_').slice(0,160);
+const sampleFile=()=>process.env.ARUS_SAMPLE_FILE?path.resolve(process.env.ARUS_SAMPLE_FILE):undefined;
+function sampleAvailable(file=sampleFile()) {
+  if(process.env.ARUS_SAMPLE_ENABLED==='0')return false;
+  if(!file)return true;
+  try{return statSync(file).isFile();}catch{return false;}
+}
 const modeSchema=z.enum(['paket','pt','stop']);
 function passwordHash(password:string) {const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(password,salt,64).toString('hex');}
 function passwordMatches(password:string,stored:string) {const [salt,digest]=stored.split(':');return timingSafeEqual(scryptSync(password,salt,64),Buffer.from(digest,'hex'));}
@@ -104,7 +111,7 @@ app.get('/api/workspace',wrap((req,res)=> {
   const jobs=(db.prepare('SELECT id FROM jobs ORDER BY created DESC').all() as any[]).map(r=>getJob(r.id)!).filter(j=>jobAllowed(j,req.user));
   const hidden=hiddenHistory(req.user);
   const batches=(db.prepare('SELECT * FROM batches ORDER BY created DESC').all() as any[]).filter(b=>all.some(r=>r.batchId===b.id));
-  res.json({records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:jobs.reduce((sum,j)=>sum+j.completed,0)},jobs:jobs.filter(j=>!hidden.has(j.id)).map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
+  res.json({sampleAvailable:sampleAvailable(),records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:jobs.reduce((sum,j)=>sum+j.completed,0)},jobs:jobs.filter(j=>!hidden.has(j.id)).map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
 }));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
 const deleteTargetSchema=z.discriminatedUnion('type',[
@@ -156,14 +163,25 @@ app.post('/api/imports/:id/complete',requireRole('operator'),wrap((req,res)=> {
 }));
 app.post('/api/imports/sample',requireRole('operator'),wrap((req,res)=> {
   if(process.env.ARUS_SAMPLE_ENABLED==='0') throw fail(404,'Data contoh tidak diaktifkan.');
-  const file=path.resolve(process.env.ARUS_SAMPLE_FILE||'../WO 2026.xlsx');
-  if(!existsSync(file))throw fail(404,'File contoh tidak tersedia. Gunakan unggah Excel.');
-  const bytes=readFileSync(file),details=inspectSheet(readBook(bytes),'Sheet1 (2)');
-  if(db.prepare('SELECT id FROM batches WHERE hash=? AND sheet=?').get(hash(bytes),details.name)&&!req.body.confirmRepeat) throw fail(409,'File contoh sudah pernah diimpor. Konfirmasi impor ulang melalui unggah Excel atau gunakan batch yang ada.');
+  const file=sampleFile();
+  if(!sampleAvailable(file))throw fail(404,'File contoh tidak tersedia. Gunakan unggah Excel.');
+  const bytes=file?readFileSync(file):workSampleWorkbook(),inspection=inspectBook(bytes),sourceHash=hash(bytes);
+  const details=inspection.sheets.find(sheet=>sheet.name===inspection.suggestedSheet&&!sheet.hidden);
+  if(!details)throw fail(400,'File contoh tidak memiliki sheet sumber yang terlihat.');
+  if(db.prepare('SELECT id FROM batches WHERE hash=? AND sheet=?').get(sourceHash,details.name)&&!req.body?.confirmRepeat) throw fail(409,'File contoh sudah pernah diimpor. Konfirmasi impor ulang melalui unggah Excel atau gunakan batch yang ada.');
+  const name=file?safeName(path.basename(file)):workSampleName;
   const uploadId=id(),filePath=path.join(dataDir,'uploads',uploadId+'.bin');
   writeFileSync(filePath,bytes);
-  db.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?)').run(uploadId,req.user.id,'WO 2026.xlsx',hash(bytes),filePath,now());
-  res.json(commitImport(req.user,bytes,'WO 2026.xlsx',details.name,details.mapping,details.headerRow));
+  let imported;
+  try {
+    db.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?)').run(uploadId,req.user.id,name,sourceHash,filePath,now());
+    imported=commitImport(req.user,bytes,name,details.name,details.mapping,details.headerRow,!!inspection.companions.length);
+  } catch(error) {
+    db.prepare('DELETE FROM uploads WHERE id=?').run(uploadId);
+    unlinkSync(filePath);
+    throw error;
+  }
+  res.json(imported);
 }));
 const supplementSchema=z.object(Object.fromEntries(['datePT','dateSTOP','numberPT','numberSTOP','spkFull','supervisorTitle','makerName','makerTitle','party1Name','party1Title','party2Name','party2Title','attachmentReference','correctionReason'].map(k=>[k,z.string().max(800)])) as Record<string,z.ZodString>).strict();
 function checkCiriFields(work:Work, supplement:Record<string,string|undefined> = {}) {
