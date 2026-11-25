@@ -5,7 +5,9 @@
     "dev": "npm --prefix app run dev",
     "build": "npm --prefix app run build",
     "start": "npm --prefix app run start",
+    "stop": "npm --prefix app run stop",
     "test": "npm --prefix app run test",
-    "typecheck": "npm --prefix app run typecheck"
+    "typecheck": "npm --prefix app run typecheck",
+    "account:add": "npm --prefix app run account:add"
   }
 }

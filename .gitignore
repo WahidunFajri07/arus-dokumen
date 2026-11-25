@@ -34,4 +34,7 @@ test-results/
 next-env.d.ts
 *.tsbuildinfo
 *.log
-
+.claude/
+.remember/
+.superpowers/
+graphify-out/
