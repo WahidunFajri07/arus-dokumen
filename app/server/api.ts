@@ -19,7 +19,7 @@ import { renderPDF, type DocumentSnapshot } from './pdf.ts';
 import { canRetryJob, createJob, getJob, jobAllowed, manifest, runJob } from './jobs.ts';
 import { previewDeletion, deleteImportedData } from './deletion.ts';
 import { completeImport } from './enrich.ts';
-import { hiddenHistory, historyPreview, deleteHistory } from './history.ts';
+import { canDeleteHistory, hiddenHistory, historyPreview, deleteHistory } from './history.ts';
 import {installMasterRoutes} from './master-routes.ts';
 import {installCatalogueRoutes} from './catalogue-routes.ts';
 import {publicTemplate} from './template-catalogue.ts';
@@ -121,8 +121,10 @@ app.get('/api/workspace',wrap((req,res)=> {
   const mode=modeSchema.parse(req.query.mode??'paket'), globalWorks=records(), all=globalWorks.filter(w=>canAccess(req.user,w.raw.ulp));
   const jobs=(db.prepare('SELECT id FROM jobs ORDER BY created DESC').all() as any[]).map(r=>getJob(r.id)!).filter(j=>jobAllowed(j,req.user));
   const hidden=hiddenHistory(req.user);
+  const visibleJobs=jobs.map(job=>({...job,canDelete:canDeleteHistory(req.user,job),legacyHidden:hidden.has(job.id)}))
+    .filter(job=>job.canDelete||!job.legacyHidden);
   const batches=(db.prepare('SELECT * FROM batches ORDER BY created DESC').all() as any[]).filter(b=>all.some(r=>r.batchId===b.id));
-  res.json({sampleAvailable:sampleAvailable(),records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:jobs.reduce((sum,j)=>sum+j.completed,0)},jobs:jobs.filter(j=>!hidden.has(j.id)).map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
+  res.json({sampleAvailable:sampleAvailable(),records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:visibleJobs.reduce((sum,j)=>sum+j.completed,0)},jobs:visibleJobs.map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
 }));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
 const deleteTargetSchema=z.discriminatedUnion('type',[
@@ -349,7 +351,7 @@ app.post('/api/jobs',requireRole('reviewer'),wrap((req,res)=> {
   res.json(createJob(req.user,[...new Set(input.ids)].map(r=>accessibleWork(req,r)),input.mode));
 }));
 app.post('/api/jobs/:id/retry',requireRole('reviewer'),wrap((req,res)=> {const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');if(!['failed','partial_failed'].includes(job.status))throw fail(400,'Hanya job gagal yang dapat diulang.');if(!runJob(job.id))throw fail(409,'Data impor untuk pekerjaan yang gagal sudah dihapus.');db.prepare('DELETE FROM job_history_hidden WHERE user_id=? AND job_id=?').run(req.user.id,job.id);audit(req.user.id,'job.retry',job.id);res.json({ok:true});}));
-app.get('/api/jobs/:id',wrap((req,res)=> {const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');const artifacts=db.prepare('SELECT id,record_id,kind,name FROM artifacts WHERE job_id=?').all(job.id);res.json({...job,artifacts,canRetry:canRetryJob(job)});}));
+app.get('/api/jobs/:id',wrap((req,res)=> {const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');const artifacts=db.prepare('SELECT id,record_id,kind,name,format FROM artifacts WHERE job_id=?').all(job.id);res.json({...job,artifacts,canRetry:canRetryJob(job)});}));
 app.get('/api/jobs/:id/download',wrap((req,res)=> {
   const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');
   if(['queued','running'].includes(job.status))throw fail(409,'Job masih berjalan.');
@@ -369,7 +371,7 @@ app.get('/api/files/:id',wrap((req,res)=> {
   if(!row)throw fail(404,'File tidak ditemukan.');
   const job=getJob(row.job_id);if(!job||!jobAllowed(job,req.user))throw fail(404,'File tidak ditemukan.');
   if(!existsSync(row.path))throw fail(410,'File melewati masa simpan; metadata tetap tersedia.');
-  audit(req.user.id,'document.downloaded',row.id);res.type('pdf').attachment(row.name).sendFile(row.path);
+  audit(req.user.id,'document.downloaded',row.id);res.type(row.format==='xlsx'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/pdf').attachment(row.name).sendFile(row.path);
 }));
 const userSchema=z.object({name:z.string().trim().min(2).max(80),email:z.string().email().max(150),password:z.string().min(10).max(200),roles:z.array(z.enum(['operator','reviewer','admin'])).min(1),units:z.array(z.string().min(1)).min(1)});
 app.get('/api/admin/users',requireRole('admin'),wrap((_req,res)=>res.json((db.prepare('SELECT * FROM users ORDER BY name').all() as any[]).map(publicUser))));

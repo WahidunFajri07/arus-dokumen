@@ -6,6 +6,7 @@ import path from 'node:path';
 import {db,dataDir,id,hash,now,audit,templates,transaction,profiles,templateOptions,getTemplateById,saveTemplate,nextTemplateVersion} from './store.ts';
 import {allowed,canAccess,type Template} from '../shared/domain.ts';
 import {templateProblems} from '../shared/templates.ts';
+import {autoMapCirebonTemplate} from '../shared/template-autofill.ts';
 import {inspectMaster,excelLayout} from './template-files.ts';
 import {profileCandidates} from './profile-files.ts';
 import {renderPDF} from './pdf.ts';
@@ -52,7 +53,11 @@ export function installMasterRoutes(app:Express,invalidate:(ulp?:string)=>void){
   writeFileSync(filePath,bytes);db.prepare('INSERT INTO uploads VALUES(?,?,?,?,?,?)').run(uploadId,req.user.id,name,hash(bytes),filePath,now());audit(req.user.id,'master.inspected',uploadId,{name,format:info.format});
   res.json({uploadId,name,...info,profiles:candidates,profileTargets:profiles().filter(p=>canAccess(req.user,p.ulp)).map(p=>({id:p.id,ulp:p.ulp}))});
  }));
- app.post('/api/master-files/layout',admin,wrap((req,res)=>{const input=z.object({uploadId:z.string().uuid(),sheet:z.string().max(100),range:z.string().max(30)}).strict().parse(req.body),{file,bytes}=getUpload(req,input.uploadId);res.json(excelLayout(bytes,file.name,input.sheet,input.range));}));
+ app.post('/api/master-files/layout',admin,wrap((req,res)=>{
+  const input=z.object({uploadId:z.string().uuid(),sheet:z.string().max(100),range:z.string().max(30),kind:z.enum(['pt','stop']).optional()}).strict().parse(req.body);
+  const {file,bytes}=getUpload(req,input.uploadId),layout=excelLayout(bytes,file.name,input.sheet,input.range);
+  res.json(autoMapCirebonTemplate(layout,input.kind)??layout);
+ }));
  const saveDraft=(req:Request,update=false)=>transaction(()=>{
   const schema=update?draftInput.extend({expectedHash:z.string().length(64)}):draftInput,input=schema.parse(req.body);
   if(input.layout.rows.reduce((n,r)=>n+r.cells.length,0)>1000)throw fail(400,'Maksimal 1.000 isian template.');

@@ -1,14 +1,31 @@
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { User, Work, Mode, Kind } from '../shared/domain.ts';
 import { kinds, canAccess, validate, csvCell } from '../shared/domain.ts';
 import { db, id, now, hash, audit, records, getWork, approvalHash, snapshot, profileFor, templatesFor, transaction, dataDir } from './store.ts';
 import { renderPDF, type DocumentSnapshot } from './pdf.ts';
+import { renderExcel } from './excel.ts';
 import {checkSequenceClaims,numberOrganization} from './sequences.ts';
 
 type JobItem={snapshot:DocumentSnapshot;status:'pending'|'succeeded'|'failed';error?:string};
 export type Job={id:string;owner:string;created:string;status:string;mode:Mode;items:JobItem[];completed:number;total:number};
 const running=new Set<string>();
+type ArtifactFormat='pdf'|'xlsx';
+async function saveArtifact(job:Job,item:JobItem,kind:Mode,format:ArtifactFormat,render:()=>Promise<Buffer>) {
+  const {work}=item.snapshot;
+  const previous=db.prepare('SELECT id,path FROM artifacts WHERE job_id=? AND record_id=? AND kind=? AND format=?').get(job.id,work.id,kind,format) as {id:string;path:string}|undefined;
+  if(previous&&existsSync(previous.path))return;
+  const buffer=await render();
+  const prefix=kind==='pt'?'BA-PT':kind==='stop'?'BA-STOP':'BA-PT-STOP';
+  const name=`${prefix}_${work.raw.ulp}_${work.raw.wo}_${work.id.slice(0,8)}.${format}`.replace(/[^a-zA-Z0-9_.-]/g,'_');
+  const artifactId=previous?.id??id(),filePath=path.join(dataDir,'artifacts',`${artifactId}.${format}`);
+  const temporary=filePath+'.tmp';
+  try {
+    writeFileSync(temporary,buffer);
+    renameSync(temporary,filePath);
+  } finally {rmSync(temporary,{force:true});}
+  db.prepare('INSERT INTO artifacts(id,job_id,record_id,kind,path,name,hash,format) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash').run(artifactId,job.id,work.id,kind,filePath,name,hash(buffer),format);
+}
 function persist(job:Job) { db.prepare('UPDATE jobs SET status=?,data=? WHERE id=?').run(job.status,JSON.stringify(job),job.id); }
 export function getJob(jobId:string):Job|undefined { const row=db.prepare('SELECT data FROM jobs WHERE id=?').get(jobId) as any;return row?JSON.parse(row.data):undefined; }
 export function jobAllowed(job:Job,user:User) {return job.items.every(i=>canAccess(user,i.snapshot.work.raw.ulp));}
@@ -63,19 +80,11 @@ export function runJob(jobId:string) {
           continue;
         }
         try {
-          for(const kind of kinds(job.mode)) {
-            const previous=db.prepare('SELECT id,path FROM artifacts WHERE job_id=? AND record_id=? AND kind=?').get(job.id,item.snapshot.work.id,kind) as any;
-            if(previous&&existsSync(previous.path)) continue;
-            const buffer=await renderPDF(item.snapshot,kind,true);
-            const w=item.snapshot.work;
-            const name=`${kind==='pt'?'BA-PT':'BA-STOP'}_${w.raw.ulp}_${w.raw.wo}_${w.id.slice(0,8)}.pdf`.replace(/[^a-zA-Z0-9_.-]/g,'_');
-            const artifactId=previous?.id||id(), filePath=path.join(dataDir,'artifacts',artifactId+'.pdf');
-            writeFileSync(filePath,buffer);
-            db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash').run(artifactId,job.id,w.id,kind,filePath,name,hash(buffer));
-          }
+          for(const kind of kinds(job.mode))await saveArtifact(job,item,kind,'pdf',()=>renderPDF(item.snapshot,kind,true));
+          await saveArtifact(job,item,job.mode,'xlsx',()=>renderExcel(item.snapshot,job.mode));
           item.status='succeeded';delete item.error;
         } catch(error) {item.status='failed';item.error=error instanceof Error?error.message:'Render gagal.';}
-        job.completed=(db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE job_id=?').get(job.id) as any).n;
+        job.completed=(db.prepare("SELECT COUNT(*) AS n FROM artifacts WHERE job_id=? AND format='pdf'").get(job.id) as {n:number}).n;
         persist(job);
         await new Promise(resolve=>setImmediate(resolve));
       }
@@ -86,11 +95,13 @@ export function runJob(jobId:string) {
   return true;
 }
 export function manifest(job:Job) {
-  const rows=[['record_id','sheet','baris','ULP','WO','jenis','nomor_BA','versi_template','nama_file','status_paket','alasan']];
+  const rows=[['record_id','sheet','baris','ULP','WO','jenis','nomor_BA','versi_template','nama_file','status_paket','alasan','nama_file_excel']];
+  const files=db.prepare('SELECT name FROM artifacts WHERE job_id=? AND record_id=? AND kind=? AND format=?');
   for(const item of job.items) for(const kind of kinds(job.mode)) {
     const w=item.snapshot.work;
-    const artifact=db.prepare('SELECT name FROM artifacts WHERE job_id=? AND record_id=? AND kind=?').get(job.id,w.id,kind) as any;
-    rows.push([w.id,w.sourceSheet,String(w.sourceRow),String(w.raw.ulp),String(w.raw.wo),kind,kind==='pt'?w.supplement.numberPT:w.supplement.numberSTOP,String(item.snapshot.templates.find(t=>t.kind===kind)?.version),artifact?.name??'',item.status,item.error??'']);
+    const pdf=files.get(job.id,w.id,kind,'pdf') as {name:string}|undefined;
+    const excel=files.get(job.id,w.id,job.mode,'xlsx') as {name:string}|undefined;
+    rows.push([w.id,w.sourceSheet,String(w.sourceRow),String(w.raw.ulp),String(w.raw.wo),kind,kind==='pt'?w.supplement.numberPT:w.supplement.numberSTOP,String(item.snapshot.templates.find(t=>t.kind===kind)?.version),pdf?.name??'',item.status,item.error??'',excel?.name??'']);
   }
   return '\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
 }

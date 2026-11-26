@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS template_drafts(id TEXT PRIMARY KEY,owner TEXT NOT NU
 CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,owner TEXT NOT NULL,key TEXT UNIQUE NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL,data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_history_hidden(user_id TEXT NOT NULL REFERENCES users(id),job_id TEXT NOT NULL REFERENCES jobs(id),hidden_at TEXT NOT NULL,PRIMARY KEY(user_id,job_id));
 CREATE TABLE IF NOT EXISTS reservations(id TEXT PRIMARY KEY,organization TEXT NOT NULL,kind TEXT NOT NULL,number TEXT NOT NULL,record_id TEXT NOT NULL,revision INTEGER NOT NULL,job_id TEXT NOT NULL,UNIQUE(organization,kind,number));
-CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES jobs(id),record_id TEXT NOT NULL,kind TEXT NOT NULL,path TEXT NOT NULL,name TEXT NOT NULL,hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES jobs(id),record_id TEXT NOT NULL,kind TEXT NOT NULL,path TEXT NOT NULL,name TEXT NOT NULL,hash TEXT NOT NULL,format TEXT NOT NULL DEFAULT 'pdf');
+CREATE TABLE IF NOT EXISTS artifact_cleanup(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,detail TEXT NOT NULL,created TEXT NOT NULL);
 `);
 export const now = () => new Date().toISOString();
@@ -68,6 +69,9 @@ for(const t of templates()){const next={...t,id:t.id||'default-'+t.kind};db.prep
 // New source formats are separate inactive variants. Tombstones and existing choices stay intact.
 for(const kind of ['pt','stop'] as const){const layout=ORIGINAL_LAYOUTS[kind],template:Template={id:'asli-bastop-cab-'+kind+'-v1',kind,title:layout.rows[4].cells[0].text,version:1,active:false,layout};db.prepare('INSERT OR IGNORE INTO template_library VALUES(?,?,?)').run(template.id!,kind,JSON.stringify(template));const row=db.prepare('SELECT data FROM template_library WHERE id=?').get(template.id!) as {data:string};const stored=JSON.parse(row.data) as Template;if(stored.version===1&&!stored.active&&!stored.deleted&&!stored.approvedAt&&stored.layout?.sourceHash===layout.sourceHash)db.prepare('UPDATE template_library SET data=? WHERE id=?').run(JSON.stringify(template),template.id!);}
 transaction(()=>{
+  if(!db.prepare('PRAGMA table_info(artifacts)').all().some(column=>column.name==='format')){
+    db.exec("ALTER TABLE artifacts ADD COLUMN format TEXT NOT NULL DEFAULT 'pdf'");
+  }
   for(const kind of ['pt','stop'] as const){
     const id=CIRI_TEMPLATE_IDS[kind],layout=CIRI_LAYOUTS[kind],stored=getTemplateById(id);
     if(!stored)saveTemplate({id,kind,title:CIRI_FIX,version:1,active:true,layout});

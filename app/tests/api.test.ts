@@ -4,6 +4,7 @@ import {mkdtempSync,rmSync,existsSync,utimesSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import * as XLSX from 'xlsx';
 import type {WorkView} from '../shared/domain.ts';
 import {legacyWorkWorkbook} from './fixtures/workbooks.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-api-'));
@@ -24,6 +25,15 @@ async function request(url:string,method='GET',body?:unknown,session=cookie) {
   return {res,payload};
 }
 async function ok(url:string,method='GET',body?:unknown) {const result=await request(url,method,body);assert.equal(result.res.status,200,JSON.stringify(result.payload));return result.payload;}
+async function waitForJob(id:string) {
+  let job;
+  for(let attempt=0;attempt<60;attempt++){
+    job=await ok('/jobs/'+id);
+    if(!['queued','running'].includes(job.status))break;
+    await new Promise(r=>setTimeout(r,100));
+  }
+  return job;
+}
 after(async()=>{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));db.close();rmSync(scratch,{recursive:true,force:true});});
 test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, idempotency, scope, invalidation',async()=> {
   assert.equal((await request('/workspace')).res.status,401);
@@ -69,29 +79,50 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   const approved=ws.records.filter((r:WorkView)=>works.some(w=>w.id===r.id));assert(approved.every((r:WorkView)=>r.status==='approved'));
   const payload={ids:works.map(w=>w.id),mode:'paket'};
   const [a,b]=await Promise.all([ok('/jobs','POST',payload),ok('/jobs','POST',payload)]);assert.equal(a.id,b.id);
-  let job;
-  for(let attempt=0;attempt<60;attempt++){job=await ok('/jobs/'+a.id);if(!['queued','running'].includes(job.status))break;await new Promise(r=>setTimeout(r,100));}
-  assert.equal(job.status,'succeeded',JSON.stringify(job.items));assert.equal(job.completed,6);assert.equal(job.artifacts.length,6);
+  const job=await waitForJob(a.id);
+  assert.equal(job.status,'succeeded',JSON.stringify(job.items));assert.equal(job.completed,6);
+  const pdfs=job.artifacts.filter((a:any)=>a.format==='pdf'),workbooks=job.artifacts.filter((a:any)=>a.format==='xlsx');
+  assert.equal(pdfs.length,6);assert.equal(workbooks.length,3);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,6);
-  const pdf=await fetch(base+'/files/'+job.artifacts[0].id,{headers:{Cookie:cookie}});
+  const pdf=await fetch(base+'/files/'+pdfs[0].id,{headers:{Cookie:cookie}});
   assert.equal(pdf.status,200);const bytes=new Uint8Array(await pdf.arrayBuffer());assert.equal(Buffer.from(bytes.subarray(0,4)).toString(),'%PDF');
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
   const parsed=await getDocument({data:bytes,useSystemFonts:true}).promise;
   assert.equal(parsed.numPages,1);const content=await(await parsed.getPage(1)).getTextContent();const printable=content.items.map((i:any)=>i.str).join(' ');
   assert.match(printable,/CIREBON/);assert.doesNotMatch(printable,/#REF!|#VALUE!|Sukabumi|Cibadak|DRAF|\bbaris \d+\s*\|/);await parsed.destroy();
-  const zip=await fetch(base+'/jobs/'+a.id+'/download',{headers:{Cookie:cookie}});assert.equal(zip.status,200);assert.equal(Buffer.from(await zip.arrayBuffer()).subarray(0,2).toString(),'PK');
+  const zip=await fetch(base+'/jobs/'+a.id+'/download',{headers:{Cookie:cookie}});assert.equal(zip.status,200);
+  const archive=XLSX.CFB.read(Buffer.from(await zip.arrayBuffer()),{type:'buffer'});
+  const files=archive.FullPaths as string[];
+  assert.equal(files.filter(name=>name.endsWith('.xlsx')).length,3);
+  assert.equal(files.filter(name=>name.endsWith('.pdf')).length,6);
+  const manifest=Buffer.from(XLSX.CFB.find(archive,'manifest.csv').content).toString('utf8');
+  assert.match(manifest,/nama_file_excel/);
+  for(const workbook of workbooks)assert(manifest.includes(workbook.name));
   const historyPlan=await ok('/jobs/history-preview','POST',{ids:[a.id]});
-  await ok('/jobs/history','DELETE',{ids:[a.id],planHash:historyPlan.planHash,confirmed:true});
-  assert(!(await ok('/workspace')).jobs.some((j:any)=>j.id===a.id));
-  const reused=await ok('/jobs','POST',payload);assert.equal(reused.id,a.id);
-  assert((await ok('/workspace')).jobs.some((j:any)=>j.id===a.id));
+  const removed=await ok('/jobs/history','DELETE',{ids:[a.id],planHash:historyPlan.planHash,confirmed:true});
+  assert.equal(removed.numbersReleased,6);
+  const clean=await ok('/workspace');
+  assert.equal(clean.metrics.generatedPDFs,0);
+  assert(!clean.jobs.some((j:any)=>j.id===a.id));
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,0);
+  assert.equal((await request('/jobs/'+a.id)).res.status,404);
+  assert.equal((await fetch(base+'/files/'+pdfs[0].id,{headers:{Cookie:cookie}})).status,404);
+  assert.equal((await request('/jobs','POST',payload)).res.status,400);
+  for(const record of clean.records.filter((r:WorkView)=>payload.ids.includes(r.id))){
+    assert.equal(record.status,'ready');
+    await ok(`/records/${record.id}/submit`,'POST',{mode:'paket',revision:record.revision});
+    await ok(`/records/${record.id}/approve`,'POST',{mode:'paket',revision:record.revision});
+  }
+  const reissued=await waitForJob((await ok('/jobs','POST',payload)).id);
+  assert.notEqual(reissued.id,a.id);
+  assert.equal(reissued.status,'succeeded');
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,6);
   await ok('/admin/users','POST',{name:'OPERATOR CILIMUS UJI',email:'operator@arus.test',password:'test-password-long',roles:['operator'],units:['CILIMUS']});
   const operator=await request('/auth/login','POST',{email:'operator@arus.test',password:'test-password-long'});const opCookie=operator.res.headers.get('set-cookie')!.split(';')[0];
   const scoped=await request('/workspace','GET',undefined,opCookie);assert(scoped.payload.records.every((w:WorkView)=>w.raw.ulp==='CILIMUS'));
   assert.equal((await request('/jobs','POST',payload,opCookie)).res.status,403);
   assert.equal((await fetch(base+`/records/${works[0].id}/preview`,{headers:{Cookie:opCookie}})).status,404);
-  assert.equal((await fetch(base+'/files/'+job.artifacts[0].id,{headers:{Cookie:opCookie}})).status,404);
+  for(const file of reissued.artifacts)assert.equal((await fetch(base+'/files/'+file.id,{headers:{Cookie:opCookie}})).status,404);
   const original=(await ok('/workspace')).records.find((w:WorkView)=>w.id===works[0].id);
   const changed=await ok('/records/'+original.id,'PATCH',{revision:original.revision,supplement:{makerTitle:'DIUBAH UJI'}});assert.equal(changed.approval,null);
   assert.equal((await request('/jobs','POST',{ids:[original.id],mode:'paket'})).res.status,400);
@@ -138,7 +169,7 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   const {maintain}=await import('../server/maintenance.ts');
   assert.equal(maintain().filesRemoved,1);
   assert.equal((await fetch(base+'/files/'+oldFile.id,{headers:{Cookie:cookie}})).status,410);
-  assert.equal((await fetch(base+'/jobs/'+a.id+'/download',{headers:{Cookie:cookie}})).status,410);
+  assert.equal((await fetch(base+'/jobs/'+reissued.id+'/download',{headers:{Cookie:cookie}})).status,410);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,6);
   delete process.env.ARUS_SAMPLE_FILE;
   assert.equal((await ok('/workspace')).sampleAvailable,true);

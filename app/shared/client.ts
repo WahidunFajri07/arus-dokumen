@@ -2,7 +2,7 @@ import type { WorkView, Profile, Template, User } from './domain';
 import {workLabel} from './domain';
 import type {ImportMapping} from './import-mapping';
 export type Batch={id:string;name:string;sheet:string;created:string;excluded:number;hash:string;mapping?:ImportMapping};
-export type JobView={id:string;created:string;status:string;mode:string;completed:number;total:number;items:{status:string;error?:string;work:{id:string;wo:string;customer:string;ulp:string}}[]};
+export type JobView={id:string;created:string;status:string;mode:string;completed:number;total:number;canDelete?:boolean;legacyHidden?:boolean;items:{status:string;error?:string;work:{id:string;wo:string;customer:string;ulp:string}}[]};
 export type Numbering={pt:string;stop:string;width:number;confirmed:boolean};
 export type Workspace={sampleAvailable:boolean;records:WorkView[];batches:Batch[];profiles:Profile[];templates:Template[];templateOptions?:Template[];jobs:JobView[];metrics?:{generatedPDFs:number};settings:{files:number;audit:number};numbering:Numbering};
 export const emptyWorkspace:Workspace={sampleAvailable:false,records:[],batches:[],profiles:[],templates:[],jobs:[],metrics:{generatedPDFs:0},settings:{files:90,audit:365},numbering:{pt:'{seq}.BA.PT/ULP-{code}/{month}/{year}',stop:'{seq}.BA.STOP/ULP-{code}/{month}/{year}',width:3,confirmed:false}};

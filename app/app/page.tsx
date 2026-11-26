@@ -11,6 +11,7 @@ import {ProcessHistory} from '../components/arus/history';
 import {api,post,emptyWorkspace,timeLabel,hasRole} from '../shared/client';
 import type {Workspace,JobView} from '../shared/client';
 import type {User,WorkView,Mode} from '../shared/domain';
+import {workStatus} from '../shared/domain';
 import {ImportDialog} from '../components/arus/import-dialog';
 import {SharedDataDialog} from '../components/arus/shared-data-dialog';
 const NAV=[{key:'home',label:'Ikhtisar',icon:LayoutDashboard},{key:'generate',label:'Unggah & generate',icon:Upload},{key:'masters',label:'Template & master',icon:Layers},{key:'history',label:'Riwayat dokumen',icon:History}];
@@ -28,8 +29,25 @@ export default function Home() {
   const [editingTab,setEditingTab]=useState('surat');
   const [masterTarget,setMasterTarget]=useState<MasterTarget|null>(null);
   const [workflowVersion,setWorkflowVersion]=useState(0);
+  const workspaceRequest=useRef(0);
   const notify=useCallback((message:string,error=false)=>{setToast({text:message,error});if(toastTimer.current)clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),6500);},[]);
-  const refresh=useCallback(async()=>{try{const workspace=await api<Workspace>(`/workspace?mode=${mode}`);setData(workspace);setWorkspaceReady(true);}catch(e){if((e as {status?:number}).status===401){setUser(null);setNeedsSetup(false);setWorkspaceReady(false);}throw e;}},[mode]);
+  const refresh=useCallback(async()=>{
+    const request=++workspaceRequest.current;
+    try {
+      const workspace=await api<Workspace>(`/workspace?mode=${mode}`);
+      if(request===workspaceRequest.current){
+        setData(workspace);
+        setWorkspaceReady(true);
+      }
+    }catch(error){
+      if(request===workspaceRequest.current&&(error as {status?:number}).status===401){
+        setUser(null);
+        setNeedsSetup(false);
+        setWorkspaceReady(false);
+      }
+      throw error;
+    }
+  },[mode]);
   useEffect(()=>{api('/auth/session').then(session=>{setUser(session.user);setNeedsSetup(session.needsSetup);const hash=location.hash.replace('#','');if(PAGE_NAMES[hash])setPage(hash);}).catch(e=>notify(e.message,true)).finally(()=>setBoot(false));},[]);
   useEffect(()=>{if(user)refresh().catch(e=>notify(e.message,true));},[user,refresh]);
   const running=data.jobs.some(j=>['queued','running'].includes(j.status));
@@ -51,9 +69,23 @@ export default function Home() {
     return()=>window.removeEventListener('keydown',handleEscape);
   },[sidebar,closeSidebar]);
   const navigate=(next:string)=>{setPage(next);location.hash=next;if(sidebar)closeSidebar();};
-  const startNewProcess=()=>{if(user)try{sessionStorage.removeItem('arus.activeJob.'+user.id);}catch{}setSelected(new Set());setBatch('');setMode('paket');setMasterTarget(null);setWorkflowVersion(v=>v+1);navigate('generate');};
+  const resetProcess=()=>{if(user)try{sessionStorage.removeItem('arus.activeJob.'+user.id);}catch{}setSelected(new Set());setBatch('');setMode('paket');setMasterTarget(null);setWorkflowVersion(v=>v+1);};
+  const startNewProcess=()=>{resetProcess();navigate('generate');};
   const openBatch=(id:string)=>{startNewProcess();setMode(mode);setBatch(id);};
-  const historyHidden=(result:{ids:string[]})=>{if(user)try{const key='arus.activeJob.'+user.id;if(result.ids.includes(sessionStorage.getItem(key)??'')){sessionStorage.removeItem(key);setSelected(new Set());setBatch('');setWorkflowVersion(v=>v+1);}}catch{}setSelectedJob((old:any)=>old&&result.ids.includes(old.id)?null:old);};
+  const historyDeleted=(result:{ids:string[];resetRecords:string[]})=>{
+    resetProcess();
+    setSelectedJob((old:any)=>old&&result.ids.includes(old.id)?null:old);
+    setData(old=>{
+      const jobs=old.jobs.filter(job=>!result.ids.includes(job.id));
+      const reset=new Set(result.resetRecords);
+      const records=old.records.map(record=>{
+        if(!reset.has(record.id))return record;
+        const cleared={...record,submitted:false,approval:null,revision:record.revision+1};
+        return {...cleared,status:workStatus(cleared,cleared.issues)};
+      });
+      return {...old,jobs,records,metrics:{generatedPDFs:jobs.reduce((sum,job)=>sum+job.completed,0)}};
+    });
+  };
   const act=async(fn:()=>Promise<any>,message?:string)=>{setBusy(true);try{const result=await fn();await refresh();if(message)notify(message);return result;}catch(e){notify((e as Error).message,true);return null;}finally{setBusy(false);}};
   const importSample=async()=>{const result=await act(()=>post('/imports/sample'));if(result){openBatch(result.id);notify(result.count+' pekerjaan contoh diimpor. Data surat tetap perlu diperiksa.');}};
   const uploadFile=async(file?:File)=>{if(!file)return;setBusy(true);try{const form=new FormData();form.append('file',file);setInspection(await api('/imports/inspect',{method:'POST',body:form}));}catch(e){notify((e as Error).message,true);}finally{setBusy(false);if(fileInput.current)fileInput.current.value='';}};
@@ -93,14 +125,14 @@ export default function Home() {
     {page==='generate'&&<DocumentWorkflow key={workflowVersion} newProcess={startNewProcess} data={data} user={user} mode={mode} setMode={setMode} batch={batch} setBatch={setBatch} selected={selected} setSelected={setSelected} upload={()=>fileInput.current?.click()} sample={importSample} busy={busy} edit={(id,tab)=>{setEditingTab(tab??'surat');setEditing(id);}} bulk={()=>setBulk(true)} number={()=>setNumberPlan(true)} remove={setDeleteTarget} setup={target=>{setMasterTarget(target);navigate('masters');}} history={()=>navigate('history')} refresh={refresh} notify={notify}/>}
     {page==='masters'&&<Masters data={data} user={user} refresh={refresh} notify={notify} target={masterTarget} onBack={masterTarget?()=>{setMasterTarget(null);navigate('generate');}:undefined}/>}
     {page==='settings'&&<Settings data={data} user={user} refresh={refresh} notify={notify}/>}
-    {page==='history'&&<ProcessHistory data={data} refresh={refresh} notify={notify} newProcess={startNewProcess} openJob={openJob} onHidden={historyHidden}/>}
+    {page==='history'&&<ProcessHistory data={data} refresh={refresh} notify={notify} newProcess={startNewProcess} openJob={openJob} onDeleted={historyDeleted}/>}
     </main><footer className="workspace-footer"><span>arus. <span>Ruang kerja dokumen yang lebih teratur.</span></span><span><span className="status-dot"/> Workspace tersimpan secara lokal</span></footer></div>
     {toast&&<div className={'toast '+(toast.error?'toast-error':'')} role="status">{toast.error?<AlertTriangle size={19}/>:<Check size={19}/>}<span>{toast.text}</span><button className="icon-button" aria-label="Tutup notifikasi" onClick={()=>setToast(null)}><X size={16}/></button></div>}
     {busy&&<div className="busy-indicator" role="status"><LoaderCircle size={16} className="spin"/> Memproses…</div>}
     {editingRecord&&<RecordEditor initialTab={editingTab} record={editingRecord} matches={data.records.filter(w=>w.raw.wo===editingRecord.raw.wo)} batches={data.batches} user={user} mode={mode} onClose={()=>setEditing(null)} onRefresh={refresh} notify={notify}/>}
     {inspection&&<ImportDialog inspection={inspection} onClose={()=>setInspection(null)} onImport={async(body:any)=>{const result=await act(()=>post('/imports',body),'Data pekerjaan berhasil diimpor.');if(result){openBatch(result.id);setInspection(null);}}} busy={busy}/>}
     {bulk&&<SharedDataDialog records={selectedWorks} mode={mode} onClose={()=>setBulk(false)} onSaved={refresh} notify={notify}/>}
-    {selectedJob&&<Modal title={`Proses #${selectedJob.id.slice(0,8)}`} description={`${timeLabel(selectedJob.created)} · ${selectedJob.completed}/${selectedJob.total} PDF`} wide onClose={()=>setSelectedJob(null)} footer={<><StatusBadge status={selectedJob.status}/><div className="button-group">{selectedJob.canRetry&&hasRole(user,'reviewer')&&<Button variant="secondary" onClick={async()=>{const result=await act(()=>post(`/jobs/${selectedJob.id}/retry`),'Proses gagal diulang dengan nomor yang sama.');if(result)setSelectedJob(null);}}><RefreshCw size={14}/> Ulangi yang gagal</Button>}{selectedJob.items.some((item:any)=>item.status==='succeeded')&&!['running','queued'].includes(selectedJob.status)&&<a className="button button-primary" href={`/api/jobs/${selectedJob.id}/download`}><Download size={15}/> {selectedJob.status==='succeeded'?'Unduh ZIP lengkap':'Unduh hasil berhasil'}</a>}</div></>}><div className="job-items">{selectedJob.items.map((item:any)=>{const w=item.snapshot.work;return <article key={w.id}><div><strong>{w.raw.wo} · {w.raw.customer}</strong><small>{w.sourceSheet} · baris {w.sourceRow}</small></div><Badge tone={item.status==='succeeded'?'green':item.status==='failed'?'red':'neutral'}>{item.status==='succeeded'?'Lengkap':item.status==='failed'?'Gagal':'Menunggu'}</Badge>{item.error&&<p className="error-text">{item.error}</p>}<div className="artifact-links">{selectedJob.artifacts.filter((a:any)=>a.record_id===w.id).map((a:any)=><a key={a.id} href={`/api/files/${a.id}`}><FileText size={13}/>{a.kind==='pt'?'Pemasukan Tegangan':'BA STOP'} <Download size={12}/></a>)}</div></article>;})}</div></Modal>}
+    {selectedJob&&<Modal title={`Proses #${selectedJob.id.slice(0,8)}`} description={`${timeLabel(selectedJob.created)} · ${selectedJob.completed}/${selectedJob.total} PDF`} wide onClose={()=>setSelectedJob(null)} footer={<><StatusBadge status={selectedJob.status}/><div className="button-group">{selectedJob.canRetry&&hasRole(user,'reviewer')&&<Button variant="secondary" onClick={async()=>{const result=await act(()=>post(`/jobs/${selectedJob.id}/retry`),'Proses gagal diulang dengan nomor yang sama.');if(result)setSelectedJob(null);}}><RefreshCw size={14}/> Ulangi yang gagal</Button>}{selectedJob.items.some((item:any)=>item.status==='succeeded')&&!['running','queued'].includes(selectedJob.status)&&<a className="button button-primary" href={`/api/jobs/${selectedJob.id}/download`}><Download size={15}/> {selectedJob.status==='succeeded'?'Unduh ZIP lengkap':'Unduh hasil berhasil'}</a>}</div></>}><div className="job-items">{selectedJob.items.map((item:any)=>{const w=item.snapshot.work;return <article key={w.id}><div><strong>{w.raw.wo} · {w.raw.customer}</strong><small>{w.sourceSheet} · baris {w.sourceRow}</small></div><Badge tone={item.status==='succeeded'?'green':item.status==='failed'?'red':'neutral'}>{item.status==='succeeded'?'Lengkap':item.status==='failed'?'Gagal':'Menunggu'}</Badge>{item.error&&<p className="error-text">{item.error}</p>}<div className="artifact-links">{selectedJob.artifacts.filter((a:any)=>a.record_id===w.id).map((a:any)=><a key={a.id} href={`/api/files/${a.id}`}>{a.format==='xlsx'?<FileSpreadsheet size={13}/>:<FileText size={13}/>} {a.format==='xlsx'?'Unduh Excel':a.kind==='pt'?'PDF Pemasukan Tegangan':'PDF BA STOP'} <Download size={12}/></a>)}</div></article>;})}</div></Modal>}
     {deleteTarget&&<DeleteImportDialog target={deleteTarget} onClose={()=>setDeleteTarget(null)} notify={notify} onDeleted={async result=>{const removed=new Set(result.deletedIds);setSelected(old=>new Set([...old].filter(id=>!removed.has(id))));setEditing(old=>old&&removed.has(old)?null:old);if(deleteTarget.type==='all')startNewProcess();else if(result.deletedBatchIds.includes(batch))setBatch('');setDeleteTarget(null);setData(old=>({...old,records:old.records.filter(r=>!removed.has(r.id)),batches:old.batches.filter(b=>!result.deletedBatchIds.includes(b.id))}));try{await refresh();}catch(e){notify((e as Error).message,true);}}}/>}
     {numberPlan&&<NumberPlan works={selectedWorks} mode={mode} onClose={()=>setNumberPlan(false)} onSaved={refresh} notify={notify}/>}
     {profileOpen&&<Modal title="Profil akun" onClose={()=>setProfileOpen(false)} footer={<div className="button-group"><Button onClick={logout} loading={loggingOut}><LogOut size={16}/> Keluar akun</Button></div>}>
@@ -110,7 +142,7 @@ export default function Home() {
       </div>
       <div className="role-list">{user.roles.map(role=><Badge key={role} tone="green">{ROLE_NAMES[role]}</Badge>)}</div>
     </Modal>}
-    {help&&<Modal title="Alur kerja yang terjaga" description="Dari file Excel hingga surat siap ditandatangani." onClose={()=>setHelp(false)}><div className="guide-steps">{[['01','Unggah data pekerjaan','Pilih XLS/XLSX, periksa sheet serta pemetaan kolom. Header dan total tidak ikut menjadi pekerjaan.'],['02','Lengkapi & verifikasi','Isi data surat dan rincian aktiva. Periksa status khusus, WO berulang, dan volume nol.'],['03','Periksa kedua surat','Lihat PDF draf, ajukan, lalu minta Pemeriksa menyetujui isinya. Perubahan data membatalkan persetujuan.'],['04','Terbitkan & unduh','Buat PDF dari pekerjaan disetujui. Pantau progres dan unduh PDF/ZIP beserta manifest dari Riwayat.']].map(([n,t,p])=><div key={n}><span>{n}</span><div><h3>{t}</h3><p>{p}</p></div></div>)}</div><div className="callout"><ShieldCheck size={18}/><p>Admin menyiapkan profil ULP dan mengesahkan kedua template melalui Template & Master sebelum penerbitan final.</p></div></Modal>}
+    {help&&<Modal title="Alur kerja yang terjaga" description="Dari file Excel hingga surat siap ditandatangani." onClose={()=>setHelp(false)}><div className="guide-steps">{[['01','Unggah data pekerjaan','Pilih XLS/XLSX, periksa sheet serta pemetaan kolom. Header dan total tidak ikut menjadi pekerjaan.'],['02','Lengkapi & verifikasi','Isi data surat dan rincian aktiva. Periksa status khusus, WO berulang, dan volume nol.'],['03','Periksa kedua surat','Lihat PDF draf, ajukan, lalu minta Pemeriksa menyetujui isinya. Perubahan data membatalkan persetujuan.'],['04','Terbitkan & unduh','Terbitkan pekerjaan yang sudah disetujui. Unduh PDF dan formulir Excel dari Riwayat, atau ambil semuanya dalam satu ZIP.']].map(([n,t,p])=><div key={n}><span>{n}</span><div><h3>{t}</h3><p>{p}</p></div></div>)}</div><div className="callout"><ShieldCheck size={18}/><p>Admin menyiapkan profil ULP dan mengesahkan kedua template melalui Template & Master sebelum penerbitan final.</p></div></Modal>}
     {activity&&<Modal title="Aktivitas workspace" description="Ringkasan proses dan unggahan terbaru." onClose={()=>setActivity(false)}>{!data.jobs.length&&!data.batches.length?<Empty title="Belum ada aktivitas" description="Unggahan dan proses penerbitan Anda akan muncul di sini."/>:<div className="activity-list">{data.jobs.slice(0,5).map(j=><button key={j.id} onClick={()=>{setActivity(false);navigate('history');openJob(j.id);}}><FileText size={20}/><div><strong>Penerbitan {j.items.length} pekerjaan</strong><small>{timeLabel(j.created)}</small></div><StatusBadge status={j.status}/></button>)}{data.batches.slice(0,5).map(b=><button key={b.id} onClick={()=>{openBatch(b.id);setActivity(false);}}><FileSpreadsheet size={20}/><div><strong>{b.name}</strong><small>{timeLabel(b.created)}</small></div><Badge tone="green">Diimpor</Badge></button>)}</div>}</Modal>}
   </div>;
 }

@@ -1,10 +1,9 @@
 import {test,expect} from '@playwright/test';
 import * as XLSX from 'xlsx';
 import {workSampleWorkbook} from '../../server/work-sample.ts';
-test('guided flow: companion import, targeted setup, asset review, approval and PDF download',async({page})=>{
-  await page.goto('/');await expect(page.locator('.auth-form h2')).toBeVisible();
-  await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+import {signInTestAdmin} from './workspace-fixture.ts';
+test('guided flow: companion import, targeted setup, asset review, approval and PDF/Excel downloads',async({page})=>{
+  await signInTestAdmin(page);
   const initial=await (await page.request.get('/api/workspace')).json();
   const {id:profileId,version,...draftProfile}=initial.profiles.find((p:any)=>p.ulp==='CIREBON KOTA');
   expect((await page.request.put('/api/profiles/'+profileId,{headers:{'X-Requested-With':'arus'},data:{...draftProfile,confirmed:false,officials:[]}})).status()).toBe(200);
@@ -51,9 +50,9 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   await page.getByRole('button',{name:'Ajukan 1 pekerjaan',exact:true}).click();
   await page.getByRole('checkbox',{name:/Saya telah memeriksa isi surat untuk 1 pekerjaan/}).check();
   await page.getByRole('button',{name:'Setujui 1 pekerjaan',exact:true}).click();
-  await page.getByRole('button',{name:'Lanjut: buat PDF',exact:true}).click();
-  await page.getByRole('button',{name:'Buat 2 PDF',exact:true}).click();
-  const download=page.getByRole('link',{name:'Unduh semua PDF (.zip)',exact:true});await expect(download).toBeVisible({timeout:20000});
+  await page.getByRole('button',{name:'Lanjut: penerbitan',exact:true}).click();
+  await page.getByRole('button',{name:'Terbitkan 2 surat',exact:true}).click();
+  const download=page.getByRole('link',{name:'Unduh hasil (.zip)',exact:true});await expect(download).toBeVisible({timeout:20000});
   const response=await page.request.get((await download.getAttribute('href'))!);expect(response.status()).toBe(200);expect((await response.body()).subarray(0,2).toString()).toBe('PK');
   const jobId=(await download.getAttribute('href'))!.split('/')[3];
   await expect(page.getByRole('heading',{name:'Berita acara selesai dibuat.',exact:true})).toBeVisible();
@@ -61,21 +60,30 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   await page.screenshot({path:'../docs/screenshots/07-hasil-proses.png',fullPage:true});
   await page.reload();
   await expect(page.getByRole('heading',{name:'Berita acara selesai dibuat.',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Buat proses baru',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Mulai dengan data pekerjaan.',exact:true})).toBeVisible();
-  await expect(page.getByRole('navigation',{name:'Langkah pembuatan dokumen'}).getByRole('button',{name:/Pilih data/})).toHaveAttribute('aria-current','step');
-  await expect(page.locator('table.work-table')).toHaveCount(0);
   await page.getByRole('button',{name:'Riwayat dokumen',exact:true}).click();
+  const beforeDeletion=await(await page.request.get('/api/workspace')).json();
   const historyButton=page.getByRole('button',{name:'Hapus riwayat '+jobId.slice(0,8),exact:true});
+  await historyButton.locator('xpath=ancestor::tr').getByRole('button',{name:'Detail',exact:true}).click();
+  const excel=page.getByRole('link',{name:'Unduh Excel',exact:true});
+  const workbook=await page.request.get((await excel.getAttribute('href'))!);
+  expect(workbook.headers()['content-type']).toContain('spreadsheetml.sheet');
+  expect((await workbook.body()).subarray(0,2).toString()).toBe('PK');
+  await page.keyboard.press('Escape');
   await historyButton.click();
   await expect(page.getByRole('button',{name:'Hapus 1 riwayat',exact:true})).toBeDisabled();
   await page.getByRole('button',{name:'Batal',exact:true}).click();await expect(historyButton).toBeVisible();
-  await historyButton.click();await page.getByRole('checkbox',{name:/Hapus 1 proses ini dari riwayat saya/}).check();
+  await historyButton.click();await page.getByRole('checkbox',{name:/Hapus permanen 1 proses/}).check();
   await page.screenshot({path:'../docs/screenshots/08-hapus-riwayat.png',fullPage:true});
   await page.getByRole('button',{name:'Hapus 1 riwayat',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await expect(historyButton).toHaveCount(0);
-  const personal=await (await page.request.get('/api/workspace')).json();expect(personal.jobs.some((j:any)=>j.id===jobId)).toBe(false);expect(personal.metrics.generatedPDFs).toBeGreaterThanOrEqual(2);
-  expect((await page.request.get(`/api/jobs/${jobId}/download`)).status()).toBe(200);
-  // Leave the published fixture intact and remove only unpublished rows from this test batch.
+  const workspace=await (await page.request.get('/api/workspace')).json();
+  expect(workspace.jobs.some((j:any)=>j.id===jobId)).toBe(false);
+  expect(workspace.metrics.generatedPDFs).toBe(beforeDeletion.metrics.generatedPDFs-2);
+  expect(workspace.records.find((w:any)=>w.raw.wo===`DUMMY-WO-${token}-001`).approval).toBeNull();
+  expect((await page.request.get(`/api/jobs/${jobId}/download`)).status()).toBe(404);
+  await page.getByRole('button',{name:/Unggah & generate/}).click();
+  await expect(page.getByRole('heading',{name:'Mulai dengan data pekerjaan.',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Langkah pembuatan dokumen'}).getByRole('button',{name:/Pilih data/})).toHaveAttribute('aria-current','step');
+  await expect(page.locator('table.work-table')).toHaveCount(0);
   const ws=await (await page.request.get('/api/workspace')).json();const ids=ws.records.filter((w:any)=>w.batchId===batchId&&w.raw.wo!==`DUMMY-WO-${token}-001`).map((w:any)=>w.id);
   if(ids.length){const plan=await (await page.request.post('/api/imports/delete-preview',{headers:{'X-Requested-With':'arus'},data:{type:'records',ids}})).json();const removed=await page.request.delete('/api/records',{headers:{'X-Requested-With':'arus'},data:{ids,planHash:plan.planHash,confirmed:true}});expect(removed.status()).toBe(200);}
 });

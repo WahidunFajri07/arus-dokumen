@@ -18,6 +18,7 @@ const {app}=await import('../server/api.ts');
 const {db,records,snapshot,templates,getTemplateById}=await import('../server/store.ts');
 const {inspectBook,commitImport}=await import('../server/importer.ts');
 const {renderPDF}=await import('../server/pdf.ts');
+const {renderExcel}=await import('../server/excel.ts');
 const {checkSequenceClaims}=await import('../server/sequences.ts');
 const server=app.listen(0,'127.0.0.1');
 await once(server,'listening');
@@ -126,8 +127,9 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
     job=await(await request('/jobs/'+job.id)).json();
   }
   assert.equal(job.status,'succeeded');
-  assert.equal(job.artifacts.length,2);
-  for(const artifact of job.artifacts){
+  const pdfs=job.artifacts.filter((artifact:any)=>artifact.format==='pdf');
+  assert.equal(pdfs.length,2);
+  for(const artifact of pdfs){
     const items=await pdfItems(await(await request('/files/'+artifact.id)).arrayBuffer());
     const text=items.map(item=>item.text).join(' ');
     assert.deepEqual(items.map(item=>item.text.trim()).filter(Boolean).slice(0,3),[
@@ -153,6 +155,32 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
     }
     assert.match(text,/160\s*kVA/);
     assert.doesNotMatch(text,/Kantor PT|BACA KOLOM|format isinya|Sukabumi|belum diisi|belum diverifikasi/i);
+  }
+  const spreadsheets=job.artifacts.filter((artifact:any)=>artifact.format==='xlsx');
+  assert.equal(spreadsheets.length,1);
+  const response=await request('/files/'+spreadsheets[0].id);
+  assert.match(response.headers.get('content-type')!,/spreadsheetml.sheet/);
+  const excel=XLSX.read(await response.arrayBuffer());
+  assert.deepEqual(excel.SheetNames,['BA PT','BA STOP']);
+  for(const [index,name] of excel.SheetNames.entries()){
+    const sheet=excel.Sheets[name];
+    const rows=XLSX.utils.sheet_to_json<(string|number)[]>(sheet,{header:1});
+    const values=rows.flat();
+    assert(values.some(value=>String(value).includes(first.supplement.numberPT)));
+    assert(values.includes('PT VENDOR UJI'));
+    assert(values.some(value=>String(value).includes(index===0?'PEMBUAT UJI':'MANAJER UNIT UJI')));
+    assert(!values.some(value=>/\{\{|BACA KOLOM|belum diverifikasi/i.test(String(value))));
+    assert(sheet['!merges']!.length>0);
+    assert.equal(excel.Workbook?.Names?.[index]?.Name,'_xlnm.Print_Area');
+    const gardu=rows.find(row=>row.some(value=>/Gardu Cantol/i.test(String(value))))!;
+    assert.match(gardu.join(' '),/1\s+.*160/);
+    if(index===0){
+      assert(gardu.includes(1));
+      assert(rows.find(row=>row.some(value=>String(value).trim()==='S U T R'))!.includes(.2));
+    }
+  }
+  for(const [mode,name] of [['pt','BA PT'],['stop','BA STOP']] as const){
+    assert.deepEqual(XLSX.read(await renderExcel(job.items[0].snapshot,mode)).SheetNames,[name]);
   }
   assert.throws(()=>checkSequenceClaims([first],['pt','stop']),/Nomor urut 8.*sudah digunakan/);
 

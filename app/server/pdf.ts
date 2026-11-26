@@ -3,30 +3,13 @@ import { existsSync } from 'node:fs';
 import type { Work, Profile, Template, Kind } from '../shared/domain.ts';
 import { dateLabel, formatVolume, text, validDate } from '../shared/domain.ts';
 import {templateProblems} from '../shared/templates.ts';
-import {mergeValues} from './merge-values.ts';
+import {dateProse,fillMergeText,mergeValues} from './merge-values.ts';
 import {assetConfirmationProblems,relevantAssetTypes} from '../shared/asset-scope.ts';
 import {usesCiriSource} from '../shared/ciri-fix.ts';
 import {unrepresentedAssets} from '../shared/template-fit.ts';
 import {templateFields} from '../shared/document-fields.ts';
 
 export type DocumentSnapshot = { work: Work; profile: Profile; templates: Template[]; mode: string };
-function terbilang(n: number): string {
-  const small=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh','sebelas'];
-  if(n<12) return small[n];
-  if(n<20) return terbilang(n-10)+' belas';
-  if(n<100) return terbilang(Math.floor(n/10))+' puluh'+(n%10?' '+terbilang(n%10):'');
-  if(n<200) return 'seratus'+(n%100?' '+terbilang(n%100):'');
-  if(n<1000) return terbilang(Math.floor(n/100))+' ratus'+(n%100?' '+terbilang(n%100):'');
-  if(n<2000) return 'seribu'+(n%1000?' '+terbilang(n%1000):'');
-  return terbilang(Math.floor(n/1000))+' ribu'+(n%1000?' '+terbilang(n%1000):'');
-}
-function dateProse(date:string) {
-  if(!validDate(date)) return '[tanggal belum diisi]';
-  const d=new Date(date+'T12:00:00Z');
-  const day=new Intl.DateTimeFormat('id-ID',{weekday:'long',timeZone:'Asia/Jakarta'}).format(d);
-  const month=new Intl.DateTimeFormat('id-ID',{month:'long',timeZone:'Asia/Jakarta'}).format(d);
-  return `${day}, tanggal ${terbilang(Number(date.slice(8,10)))} bulan ${month} tahun ${terbilang(Number(date.slice(0,4)))}`;
-}
 export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=false): Promise<Buffer> {
   const {work, profile,templates}=snapshot, s=work.supplement;
   const chosen=templates.find(t=>t.kind===kind);
@@ -49,11 +32,11 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     const bodyFont=sans?'SourceBody':'Body',strongFont=sans?'SourceStrong':'Strong';
     const cellFont=(cell:import('../shared/templates.ts').TemplateCell)=>cell.italic&&sans?(cell.bold?'SourceStrongItalic':'SourceItalic'):cell.bold?strongFont:bodyFont;
     const problems=templateProblems(custom,kind);if(final&&problems.length){doc.end();await done;throw new Error(problems.join(' '));}
-    const values:Record<string,string>=mergeValues(snapshot,kind,dateProse);
+    const values=mergeValues(snapshot,kind);
     let top=38;
     for(const row of custom.rows){
       if(row.cells.length===1&&row.cells[0].text==='{{aktiva_lainnya}}'&&!values.aktiva_lainnya)continue;
-      const content=row.cells.map(cell=>{const value=cell.text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(_,key:string)=>values[key]||(key==='aktiva_lainnya'?'-':`[${key} belum diisi]`));const w=Math.max(12,cell.width*width-4);doc.font(cellFont(cell)).fontSize(cell.size||10);return {cell,value,w,height:doc.heightOfString(value,{width:w,lineGap:1})+3};});
+      const content=row.cells.map(cell=>{const value=fillMergeText(cell.text,values);const w=Math.max(12,cell.width*width-4);doc.font(cellFont(cell)).fontSize(cell.size||10);return {cell,value,w,height:doc.heightOfString(value,{width:w,lineGap:1})+3};});
       const height=Math.max(row.height,...content.map(c=>c.height));
       if(top+height>doc.page.height-43){doc.addPage();top=38;}
       for(const {cell,value,w} of content){if(final&&/\[[^\]]*belum (?:diisi|diverifikasi)\]|#REF!|#VALUE!|\{\{|\}\}/.test(value)){doc.end();await done;throw new Error('V-15: Isian template belum lengkap atau mengandung error.');}doc.font(cellFont(cell)).fontSize(cell.size||10).text(value,45+cell.x*width+2,top,{width:w,lineGap:1,align:cell.align||'left',underline:cell.underline||false});}
@@ -137,7 +120,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   doc.end();
   const output=await done;
   if(final&&overflow) throw new Error('V-15: Isi melampaui satu halaman. Ringkas rincian atau sahkan format halaman lanjutan sebelum final.');
-  const values:Record<string,string>=mergeValues(snapshot,kind,dateProse);
+  const values=mergeValues(snapshot,kind);
   if(final&&[...templateFields(chosen,kind)].some(field=>/#REF!|#VALUE!|#ERROR!|\[belum (?:diisi|diverifikasi)\]/.test(values[field]??''))) throw new Error('V-15: Error atau placeholder tersisa dalam isi surat.');
   return output;
 }

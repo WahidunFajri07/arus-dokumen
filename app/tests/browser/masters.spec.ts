@@ -1,5 +1,42 @@
 import {test,expect} from '@playwright/test';
 import {openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
+import {cirebonTemplateWorkbook} from '../fixtures/workbooks.ts';
+
+test('Cirebon XLSX applies mapping on upload and can update an older draft',async({page})=>{
+ await signInTestAdmin(page);
+ await page.getByRole('button',{name:'Template & master',exact:true}).click();
+ const bytes=cirebonTemplateWorkbook();
+ await page.getByRole('button',{name:'Tambah template',exact:true}).click();
+ const upload=page.getByRole('dialog',{name:'Unggah template surat'});
+ await upload.locator('input[type=file]').setInputFiles({name:'Formulir uji.xlsx',mimeType:'application/octet-stream',buffer:bytes});
+ await expect(upload.getByLabel('Sheet template',{exact:true})).toHaveValue('Formulir');
+ await upload.getByLabel('Area surat',{exact:true}).fill('A1:L55');
+ await upload.getByRole('button',{name:'Baca area surat',exact:true}).click();
+ await expect(upload.getByLabel('Isi J43',{exact:true})).toHaveValue('({{nama_pembuat}})');
+ await expect(upload.getByText('Isian yang perlu dilengkapi')).toHaveCount(0);
+ await upload.getByRole('button',{name:'Tutup',exact:true}).click();
+
+ const headers={'X-Requested-With':'arus'};
+ const inspected=await page.request.post('/api/master-files/inspect',{headers,multipart:{purpose:'template',file:{name:'Draf lama uji.xlsx',mimeType:'application/octet-stream',buffer:bytes}}});
+ expect(inspected.ok()).toBe(true);
+ const {uploadId}=await inspected.json();
+ const raw=await page.request.post('/api/master-files/layout',{headers,data:{uploadId,sheet:'Formulir',range:'A57:M106',kind:'pt'}});
+ expect(raw.ok()).toBe(true);
+ const draft=await page.request.post('/api/template-drafts',{headers,data:{kind:'stop',title:'DRAF STOP LAMA UJI',layout:await raw.json()}});
+ expect(draft.ok()).toBe(true);
+ const {id}=await draft.json();
+ await page.reload();
+ await page.getByRole('button',{name:'Template & master',exact:true}).click();
+ await page.locator('[data-upload-draft-id="'+id+'"]').getByRole('button',{name:'Edit',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'Edit template surat',exact:true});
+ await expect(editor.getByLabel('Isi C105',{exact:true})).toHaveValue('({{nama_pihak_pertama}})');
+ await expect(editor.getByText('Isian yang perlu dilengkapi')).toHaveCount(0);
+ await editor.getByRole('button',{name:'Simpan draf',exact:true}).click();
+ await expect(editor).toHaveCount(0);
+ const saved=await(await page.request.get('/api/template-drafts/'+id)).json();
+ expect(saved.template.layout.rows.flatMap((row:any)=>row.cells).find((cell:any)=>cell.id==='F88').text).toBe('{{pelaksana}}');
+});
+
 test('master files: Excel and DOCX proof activation, protected profile comparison, and numbering choices',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

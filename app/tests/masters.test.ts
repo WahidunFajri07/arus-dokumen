@@ -4,7 +4,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
-import {legacyTemplateWorkbook} from './fixtures/workbooks.ts';
+import {cirebonTemplateWorkbook,legacyTemplateWorkbook} from './fixtures/workbooks.ts';
+import {autoMapCirebonTemplate} from '../shared/template-autofill.ts';
+import type {LetterLayout} from '../shared/templates.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-master-'));process.env.ARUS_DATA_DIR=scratch;
 const {app}=await import('../server/api.ts'),{db,templates,profiles}=await import('../server/store.ts');
 const {sampleExcel,sampleWord,sampleProfiles,sampleSnapshot}=await import('../server/master-samples.ts');
@@ -40,6 +42,43 @@ test('Excel and Word templates: private drafts, mapped dummy proof, activation, 
  assert.equal((await request('/template-drafts/'+privateDraft.id,'GET',undefined,otherCookie)).r.status,404);
  assert.equal((await request('/templates/pt/activate','POST',{draftId:privateDraft.id,proofHash:'0'.repeat(64),baseVersion:1,confirmed:true},otherCookie)).r.status,403);
  const malformed=await upload(Buffer.from('NOT AN OFFICE DOCUMENT'),'bad.docx');assert.equal(malformed.r.status,400);
+});
+test('Cirebon workbook maps both letter forms before saving a draft',async()=>{
+ const bytes=cirebonTemplateWorkbook(),name='formulir-berganti-nama.xlsx';
+ const uploaded=await upload(bytes,name);
+ assert.equal(uploaded.r.status,200);
+ const sheet=uploaded.data.sheets.find((s:any)=>s.name==='Formulir');
+ for(const [kind,vendor,signer] of [['pt','F30','J43'],['stop','F88','C105']] as const){
+  const range=sheet.areas.find((a:any)=>a.kind===kind).range;
+  const layout:LetterLayout=await ok('/master-files/layout','POST',{uploadId:uploaded.data.uploadId,sheet:sheet.name,range,kind});
+  const cells=layout.rows.flatMap(row=>row.cells);
+  assert.equal(layout.sourceName,name);
+  assert.equal(layout.range,range);
+  assert.equal(cells.find(c=>c.id===vendor)?.text,'{{pelaksana}}');
+  assert.match(cells.find(c=>c.id===signer)?.text??'',/\{\{nama_/);
+  assert.deepEqual(templateProblems(layout,kind),[]);
+  const draft=await ok('/template-drafts','POST',{kind,title:'FORMULIR CIREBON '+kind,layout});
+  assert.deepEqual(draft.problems,[]);
+  const raw=excelLayout(bytes,name,sheet.name,range);
+  const signature=raw.rows.flatMap(row=>row.cells).find(c=>c.id===signer)!;
+  signature.text=kind==='pt'?'Pejabat {{nama_pembuat}}':'Pejabat {{nama_pihak_pertama}}';
+  const recovered=autoMapCirebonTemplate(raw,kind)!;
+  assert.equal(recovered.rows.flatMap(row=>row.cells).find(c=>c.id===signer)?.text,signature.text);
+ }
+ const padded:LetterLayout=await ok('/master-files/layout','POST',{uploadId:uploaded.data.uploadId,sheet:sheet.name,range:'A1:L55',kind:'pt'});
+ assert.deepEqual(templateProblems(padded,'pt'),[]);
+ assert.equal(padded.rows.at(-1)?.cells[0].id,'J44');
+ const workbook=XLSX.read(bytes,{type:'buffer'}),older=workbook.Sheets[sheet.name];
+ XLSX.utils.sheet_add_aoa(older,[['TL .Teknik']],{origin:'J38'});
+ delete older.J44;
+ const oldBytes=XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}) as Buffer;
+ const oldLayout=autoMapCirebonTemplate(excelLayout(oldBytes,'formulir-lama.xlsx',sheet.name,'A1:L43'),'pt')!;
+ assert.deepEqual(templateProblems(oldLayout,'pt'),[]);
+ const oldCells=oldLayout.rows.flatMap(row=>row.cells);
+ assert.equal(oldCells.find(cell=>cell.id==='J38')?.text,'{{jabatan_pembuat}}');
+ assert(!oldCells.some(cell=>cell.id==='J44'));
+ const both=excelLayout(bytes,name,sheet.name,'A1:M106');
+ assert.equal(autoMapCirebonTemplate(both,'pt'),undefined);
 });
 test('profile extraction is a proposal, preserves masters, rejects ambiguous rows and skips hidden sheets',async()=>{
  const bytes=sampleProfiles(),before=JSON.stringify(profiles()),uploaded=await upload(bytes,'profiles.xlsx');assert.equal(uploaded.r.status,200);assert.equal(uploaded.data.profiles[0].fields.office,'KANTOR DUMMY');assert.equal(uploaded.data.profiles[0].officials.length,3);assert.equal(JSON.stringify(profiles()),before);
