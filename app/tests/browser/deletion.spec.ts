@@ -31,7 +31,6 @@ test('hapus impor: cancel, individual, selected records and complete batch',asyn
   await expect(page.locator('table.work-table tbody tr')).toHaveCount(9);
   await page.getByRole('checkbox',{name:'Pilih WO DUMMY-WO-2026-002 baris 7',exact:true}).check();
   await page.getByRole('checkbox',{name:'Pilih WO DUMMY-WO-2026-003 baris 8',exact:true}).check();
-  await page.locator('summary').filter({hasText:'Tindakan lainnya'}).click();
   await page.getByRole('button',{name:'Hapus terpilih',exact:true}).click();
   await page.getByRole('checkbox',{name:/Saya memahami bahwa 2 pekerjaan/}).check();
   await page.getByRole('button',{name:'Hapus 2 pekerjaan',exact:true}).click();

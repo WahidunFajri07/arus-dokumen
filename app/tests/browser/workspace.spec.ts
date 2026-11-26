@@ -74,6 +74,58 @@ test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and
   expect(errors).toEqual([]);
 });
 
+test('bulk selection preserves other pages and filters, and review follows the selected letter type',async({page})=>{
+  await signInTestAdmin(page);
+  await openLegacyBatch(page);
+  const status=page.locator('.work-selection-status');
+  const footer=page.locator('.selection-footer');
+  const next=footer.getByRole('button',{name:'Lanjut: periksa surat',exact:true});
+  const pageCheckbox=page.getByRole('checkbox',{name:'Pilih semua pada halaman',exact:true});
+  await expect(next).toBeDisabled();
+  await expect(next).toHaveCSS('background-color','rgb(238, 241, 237)');
+  await page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true}).check();
+  await expect(pageCheckbox).toHaveJSProperty('indeterminate',true);
+  await page.getByRole('button',{name:'Halaman tabel berikutnya',exact:true}).click();
+  await pageCheckbox.check();
+  await expect(footer).toContainText('11 pekerjaan dipilih');
+  await expect(next).toHaveCSS('background-color','rgb(34, 106, 84)');
+
+  const search=page.getByLabel('Cari pekerjaan',{exact:true});
+  await search.fill(' 260037 ');
+  await expect(status).toContainText('0 dari 2 hasil dipilih');
+  await expect(status).toContainText('11 pilihan di luar hasil filter');
+  await page.getByRole('button',{name:'Pilih semua hasil (2)',exact:true}).click();
+  await expect(pageCheckbox).toBeChecked();
+  await expect(footer).toContainText('13 pekerjaan dipilih');
+  const remove=footer.getByRole('button',{name:'Hapus terpilih',exact:true});
+  await expect(remove).toHaveCSS('color','rgb(155, 61, 53)');
+  await remove.click();
+  const confirmation=page.getByRole('dialog',{name:'Hapus pekerjaan terpilih?'});
+  await expect(confirmation.getByRole('button',{name:'Hapus 13 pekerjaan'})).toBeDisabled();
+  await confirmation.getByRole('button',{name:'Batal',exact:true}).click();
+  await page.getByRole('button',{name:'Lepas pilihan hasil (2)',exact:true}).click();
+  await expect(footer).toContainText('11 pekerjaan dipilih');
+
+  await search.clear();
+  await page.getByRole('button',{name:'Pilih semua hasil (346)',exact:true}).click();
+  await expect(status).toContainText('346 dari 346 hasil dipilih');
+  await page.setViewportSize({width:390,height:844});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole('button',{name:'Kosongkan pilihan',exact:true}).click();
+  await expect(next).toBeDisabled();
+
+  for(const [mode,unusedNumber] of [['pt','Nomor BA STOP'],['stop','Nomor pemasukan tegangan']] as const){
+    await page.getByRole('navigation',{name:'Langkah pembuatan dokumen'}).getByRole('button',{name:/Pilih data/}).click();
+    await page.getByLabel('Dokumen yang akan dibuat',{exact:true}).selectOption(mode);
+    await page.locator('.workflow-batches button').filter({hasText:legacyBatchName}).click();
+    await page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true}).check();
+    await next.click();
+    await expect(page.getByRole('group',{name:'Jenis surat untuk pratinjau'})).toHaveCount(0);
+    await expect(page.getByRole('link',{name:'Buka PDF di tab baru',exact:true})).toHaveAttribute('href',new RegExp(`kind=${mode}$`));
+    await expect(page.locator('.workflow-proof-summary').getByText(unusedNumber,{exact:true})).toHaveCount(0);
+  }
+});
+
 test('account avatar opens the profile and signs out on desktop and mobile',async({page})=>{
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});

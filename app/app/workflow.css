@@ -21,3 +21,22 @@
 .workflow-correction-entries li p{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
 .workflow-correction-entries .text-button{flex-shrink:0}
 @media(max-width:600px){.workflow-correction-entries li{align-items:flex-start;flex-direction:column;gap:7px}}
+
+.work-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 15px; border-top: 1px solid var(--line); background: #f7f9f6; }
+.work-selection-status { display: grid; gap: 3px; min-width: 0; color: #4c6457; font-size: 11px; }
+.work-selection-status small { color: #76591e; font-size: 11px; }
+.work-selection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.work-selection-actions .button { min-height: 34px; font-size: 11px; }
+.work-table .checkbox-cell input { width: 16px; height: 16px; accent-color: var(--green); }
+.work-table .checkbox-cell input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.selection-footer > div { flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; }
+.selection-footer > div > span { color: #526a5c; }
+.workflow-menu .danger-action:not(:disabled) { color: #9b3d35; }
+.workflow-menu .danger-action:hover:not(:disabled) { background: #fcf0ed; }
+.workflow-menu button:disabled:hover { background: #fff; }
+.workflow-menu summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+@media(max-width:760px) {
+  .selection-footer > div { display: grid; grid-template-columns: 1fr 1fr; }
+  .selection-footer > div > span, .selection-footer .button-primary { grid-column: 1 / -1; }
+  .selection-footer > div > .button { margin-top: 0; }
+}

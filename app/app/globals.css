@@ -42,3 +42,17 @@
 }
 .password-toggle:hover { background: #edf3ee; color: var(--green); }
 .password-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+
+.button-danger { background: #a23d34; }
+.button-danger:hover:not(:disabled) { background: #862f28; }
+.danger-action:not(:disabled) { color: #9b3d35; }
+.button.danger-action:not(:disabled) { border-color: #e6c4bf; }
+.button.danger-action:hover:not(:disabled) { background: #fcf0ed; border-color: #cf938b; }
+.button:disabled, .hero .button:disabled:hover {
+  background: #eef1ed;
+  border-color: #dce2db;
+  color: #68766c;
+  opacity: 1;
+  box-shadow: none;
+}
+.text-button:disabled:hover { text-decoration: none; }

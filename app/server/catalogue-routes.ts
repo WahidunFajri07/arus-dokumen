@@ -1,7 +1,7 @@
 import type {Express,Request,Response,NextFunction} from 'express';
 import {z} from 'zod';
 import type {Work,Template} from '../shared/domain.ts';
-import {allowed,kinds} from '../shared/domain.ts';
+import {allowed,kinds,MAX_BATCH_RECORDS} from '../shared/domain.ts';
 import {getTemplateById,templates,saveWork,transaction,audit,templateOptions} from './store.ts';
 import {setTemplateAvailability,publicTemplate} from './template-catalogue.ts';
 import {editableTemplate} from './template-editor.ts';
@@ -33,12 +33,19 @@ export function installCatalogueRoutes(app:Express,hooks:Hooks){
  }));
  app.post('/api/records/templates',wrap((req,res)=>{
   if(!allowed(req.user,'operator'))throw fail(403,'Pemilihan template memerlukan peran Operator.');
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),mode:z.enum(['paket','pt','stop']),selection:z.object({pt:z.string().min(1).max(100).optional(),stop:z.string().min(1).max(100).optional()}).strict(),revisions:z.record(z.number().int())}).strict().parse(req.body);
-  const count=transaction(()=>{const works=[...new Set(input.ids)].map(id=>hooks.work(req,id));for(const work of works){hooks.noActive(work);if(work.revision!==input.revisions[work.id])throw fail(409,'Data pekerjaan berubah. Muat ulang dan pilih template kembali.');}
-   for(const kind of kinds(input.mode)){const chosen=input.selection[kind],t=chosen?getTemplateById(chosen):undefined;if(!t||!t.active||t.deleted||t.kind!==kind)throw fail(409,`Pilih template ${kind.toUpperCase()} yang aktif.`);}
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),mode:z.enum(['paket','pt','stop']),selection:z.object({pt:z.string().min(1).max(100).optional(),stop:z.string().min(1).max(100).optional()}).strict(),revisions:z.record(z.number().int())}).strict().parse(req.body);
+  const count=transaction(()=>{
+   const selectedKinds=kinds(input.mode),defaults=templates();
+   const works=[...new Set(input.ids)].map(id=>hooks.work(req,id));
+   for(const work of works){if(work.revision!==input.revisions[work.id])throw fail(409,'Data pekerjaan berubah. Muat ulang dan pilih template kembali.');}
+   for(const kind of selectedKinds){const chosen=input.selection[kind],t=chosen?getTemplateById(chosen):undefined;if(!t||!t.active||t.deleted||t.kind!==kind)throw fail(409,`Pilih template ${kind.toUpperCase()} yang aktif.`);}
+   const changedIds:string[]=[];
    for(const work of works){
+    const changedKinds=selectedKinds.filter(kind=>(work.templateSelection?.[kind]||defaults.find(t=>t.kind===kind)?.id)!==input.selection[kind]);
+    if(!changedKinds.length)continue;
+    hooks.noActive(work);
     work.templateSelection={...work.templateSelection};
-    for(const kind of kinds(input.mode)){
+    for(const kind of changedKinds){
      work.templateSelection[kind]=input.selection[kind];
      if(usesCiriSource(work,kind)){
       applySupplement(work,ciriDateAndNumber(work,kind));
@@ -46,7 +53,10 @@ export function installCatalogueRoutes(app:Express,hooks:Hooks){
      }
     }
     work.revision++;work.approval=null;work.submitted=false;work.reviews={};saveWork(work);
+    changedIds.push(work.id);
    }
-   audit(req.user.id,'records.templates_selected',works.map(w=>w.id).join(','),{mode:input.mode,selection:input.selection});return works.length;});res.json({count});
+   if(changedIds.length)audit(req.user.id,'records.templates_selected',changedIds.join(','),{mode:input.mode,selection:input.selection});
+   return changedIds.length;
+  });res.json({count});
  }));
 }

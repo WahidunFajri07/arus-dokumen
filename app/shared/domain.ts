@@ -6,6 +6,7 @@ export type Role = 'operator' | 'reviewer' | 'admin';
 export type User = { id: string; name: string; email: string; roles: Role[]; units: string[] };
 export type Mode = 'paket' | 'pt' | 'stop';
 export type Kind = 'pt' | 'stop';
+export const MAX_BATCH_RECORDS = 1000;
 export const UNITS = ['CIREBON KOTA', 'CILIMUS', 'KUNINGAN', 'CILEDUG', 'SUMBER'];
 export const ASSET_TYPES = ['SUTM', 'SUTR', 'SKTM', 'SLTM INDOOR', 'Gardu Cantol', 'Gardu Portal', 'Gardu Tembok', 'PMCB', 'LBS', 'TP', 'CB', 'VT metering', 'BOX APP 3 FASA'];
 export const SOURCE_FIELDS = [

@@ -77,7 +77,7 @@ test('minimum WO import can use a matching template and publish without unrelate
   assert.equal(result.status,'succeeded');
   const bytes=await(await fetch(base+'/files/'+result.artifacts[0].id,{headers:{Cookie:cookie}})).arrayBuffer();
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');const pdf=await getDocument({data:new Uint8Array(bytes),useSystemFonts:true}).promise;const content=(await(await pdf.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');assert.match(content,/SUTR: 0,125 KMS/);assert.doesNotMatch(content,/SUTM|SKTM|belum diverifikasi|#VALUE!|#REF!/);await pdf.destroy();
-  const builtin={...pt,id:'fit-builtin',layout:undefined};saveTemplate(builtin,true);
+  const builtin={...pt,id:'fit-builtin',layout:undefined};saveTemplate(builtin);
   const changed=await ok('/records/templates','POST',{ids:[w.id],revisions:{[w.id]:w.revision},mode:'pt',selection:{pt:'fit-builtin'}});assert.equal(changed.count,1);
   w=(await ok('/workspace?mode=pt')).records[0];assert.equal(w.approval,null);assert(w.issues.some((i:any)=>i.field==='supervisorTitle'));assert(w.issues.some((i:any)=>i.field==='vendor'));
 });

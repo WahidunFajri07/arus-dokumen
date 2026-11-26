@@ -8,7 +8,7 @@ import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { User, Work, Mode, Profile, Template, RawWork } from '../shared/domain.ts';
-import { allowed, canAccess, validate, workStatus, workLabel, SOURCE_FIELDS, csvCell, validDate,romanMonth,kinds, REVIEW_REASON_MIN_LENGTH, REVIEW_REASON_MAX_LENGTH } from '../shared/domain.ts';
+import { allowed, canAccess, validate, workStatus, workLabel, MAX_BATCH_RECORDS, SOURCE_FIELDS, csvCell, validDate,romanMonth,kinds, REVIEW_REASON_MIN_LENGTH, REVIEW_REASON_MAX_LENGTH } from '../shared/domain.ts';
 import { db, dataDir, id, now, hash, audit, publicUser, records, getWork, saveWork, profiles, profileFor, templates,templateOptions,templatesFor,saveTemplate,getTemplateById, snapshot, approvalHash, transaction } from './store.ts';
 import { inspectBook, inspectSheet, readBook, commitImport } from './importer.ts';
 import {savedImportProfile} from './import-profiles.ts';
@@ -127,7 +127,7 @@ app.get('/api/workspace',wrap((req,res)=> {
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
 const deleteTargetSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('batch'),batchId:z.string().uuid()}).strict(),
-  z.object({type:z.literal('records'),ids:z.array(z.string().uuid()).min(1).max(1000)}).strict(),
+  z.object({type:z.literal('records'),ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS)}).strict(),
   z.object({type:z.literal('all')}).strict(),
 ]);
 const deleteConfirmationSchema=z.object({planHash:z.string().length(64),confirmed:z.literal(true),reason:z.string().trim().min(1).max(500).optional(),confirmation:z.string().trim().max(20).optional()}).strict();
@@ -140,7 +140,7 @@ app.delete('/api/imports/:id',wrap((req,res)=> {
   res.json(deleteImportedData(req.user,{type:'batch',batchId},deleteConfirmationSchema.parse(req.body)));
 }));
 app.delete('/api/records',wrap((req,res)=> {
-  const {ids,...confirmation}=deleteConfirmationSchema.extend({ids:z.array(z.string().uuid()).min(1).max(1000)}).parse(req.body);
+  const {ids,...confirmation}=deleteConfirmationSchema.extend({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS)}).parse(req.body);
   res.json(deleteImportedData(req.user,{type:'records',ids},confirmation));
 }));
 app.post('/api/imports/inspect',requireRole('operator'),upload.single('file'),wrap((req,res)=> {
@@ -203,7 +203,7 @@ function checkCiriFields(work:Work, supplement:Record<string,string|undefined> =
 }
 const assetSchema=z.object({type:z.string().trim().min(1).max(60),state:z.enum(['unknown','present','na']),quantity:z.number().finite().nullable(),unit:z.string().max(20),detail:z.string().max(300),transformers:z.array(z.object({quantity:z.number().finite(),capacity:z.number().finite()})).max(10).optional()}).strict();
 app.post('/api/records/shared-data',requireRole('operator'),wrap((req,res)=>{
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),revisions:z.record(z.number().int()),mode:modeSchema,supplement:supplementSchema.partial(),fillEmptyOnly:z.boolean().default(true),fromProfiles:z.boolean().default(true),apply:z.boolean().default(false),planHash:z.string().optional()}).strict().parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),revisions:z.record(z.number().int()),mode:modeSchema,supplement:supplementSchema.partial(),fillEmptyOnly:z.boolean().default(true),fromProfiles:z.boolean().default(true),apply:z.boolean().default(false),planHash:z.string().optional()}).strict().parse(req.body);
   res.json(transaction(()=>{
     const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId));
     for(const w of works){noActiveJob(w);if(input.revisions[w.id]!==w.revision)throw fail(409,'Data berubah. Muat ulang sebelum memeriksa isian bersama.');}
@@ -247,7 +247,7 @@ app.patch('/api/records/:id',requireRole('operator'),wrap((req,res)=> {
   res.json(recordView(work,records(),mode));
 }));
 app.post('/api/records/bulk',requireRole('operator'),wrap((req,res)=> {
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),supplement:supplementSchema.partial(),revisions:z.record(z.number().int()),assetsConfirmed:z.literal(true).optional(),mode:modeSchema.default('paket')}).parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),supplement:supplementSchema.partial(),revisions:z.record(z.number().int()),assetsConfirmed:z.literal(true).optional(),mode:modeSchema.default('paket')}).parse(req.body);
   const count=transaction(()=>{
     const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId));
     for(const w of works){
@@ -345,7 +345,7 @@ app.delete('/api/jobs/history',wrap((req,res)=> {
   res.json(deleteHistory(req.user,input.ids,input.planHash));
 }));
 app.post('/api/jobs',requireRole('reviewer'),wrap((req,res)=> {
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),mode:modeSchema}).parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),mode:modeSchema}).parse(req.body);
   res.json(createJob(req.user,[...new Set(input.ids)].map(r=>accessibleWork(req,r)),input.mode));
 }));
 app.post('/api/jobs/:id/retry',requireRole('reviewer'),wrap((req,res)=> {const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');if(!['failed','partial_failed'].includes(job.status))throw fail(400,'Hanya job gagal yang dapat diulang.');if(!runJob(job.id))throw fail(409,'Data impor untuk pekerjaan yang gagal sudah dihapus.');db.prepare('DELETE FROM job_history_hidden WHERE user_id=? AND job_id=?').run(req.user.id,job.id);audit(req.user.id,'job.retry',job.id);res.json({ok:true});}));
@@ -389,7 +389,7 @@ app.put('/api/admin/numbering',requireRole('admin'),requireRole('reviewer'),wrap
   db.prepare("UPDATE settings SET value=? WHERE key='numbering'").run(JSON.stringify(input));audit(req.user.id,'numbering.updated','workspace',input);res.json(input);
 }));
 app.post('/api/records/number-plan',requireRole('operator'),wrap((req,res)=> {
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000),mode:modeSchema,strategy:z.enum(['continue','manual','excel']).default('manual'),startPT:z.number().int().min(1).max(99999999).default(1),startSTOP:z.number().int().min(1).max(99999999).default(1),apply:z.boolean(),planHash:z.string().optional()}).strict().parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),mode:modeSchema,strategy:z.enum(['continue','manual','excel']).default('manual'),startPT:z.number().int().min(1).max(99999999).default(1),startSTOP:z.number().int().min(1).max(99999999).default(1),apply:z.boolean(),planHash:z.string().optional()}).strict().parse(req.body);
   const policy=JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value);
   const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId)),registry=usedSequences(),used=registry.sequences,counters=new Map<string,number>(),unique=new Set<string>();
   if(input.strategy!=='excel'&&!policy.confirmed&&works.some(w=>kinds(input.mode).some(kind=>!usesCiriSource(w,kind))))throw fail(400,'Pola nomor belum disahkan di Pengaturan. Nomor lengkap juga dapat diisi manual per surat.');

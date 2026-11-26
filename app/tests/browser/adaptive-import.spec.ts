@@ -46,7 +46,7 @@ test('adaptive upload, saved reordered mapping, grouped setup and reviewed share
   await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByText('2 kandidat',{exact:false})).toBeVisible();
   await expect(page.locator('.shared-setup-summary')).toContainText('ULP CIREBON KOTA');
   await expect(page.locator('.shared-setup-summary').getByText('ULP CIREBON KOTA',{exact:true})).toHaveCount(1);
-  await page.getByRole('button',{name:'Pilih 2 pekerjaan',exact:true}).click();
+  await page.getByRole('button',{name:'Pilih semua hasil (2)',exact:true}).click();
   await page.getByRole('button',{name:'Isi data yang sama sekaligus',exact:true}).click();
   await page.getByRole('checkbox',{name:/Lengkapi penandatangan dari master/}).uncheck();
   await page.getByLabel('Tanggal BA Pemasukan',{exact:true}).fill('2026-11-17');
