@@ -5,7 +5,7 @@ import {Button,Badge,Field,PDFPreview,StatusBadge,Empty,Modal} from './ui';
 import {api,post,hasRole,toJobView,timeLabel} from '../../shared/client';
 import type {Workspace,JobView} from '../../shared/client';
 import type {User,WorkView,Mode} from '../../shared/domain';
-import {formatVolume,kinds,MAX_BATCH_RECORDS,workLabel} from '../../shared/domain';
+import {formatVolume,kinds,MAX_BATCH_RECORDS,text,workLabel} from '../../shared/domain';
 import {issueGroup,nextTask,openIssues,type IssueGroup} from '../../shared/workflow';
 import type {DeleteTarget} from './delete-import';
 import {ProcessTemplates} from './process-templates';
@@ -122,17 +122,19 @@ export function DocumentWorkflow(p:Props) {
           <div className="table-scroll"><table className="work-table">
             <thead><tr>
               <th className="checkbox-cell"><input type="checkbox" aria-label="Pilih semua pada halaman" title="Pilih atau lepas pilihan pada halaman ini" checked={allOnPage} disabled={!visible.length} ref={input=>{if(input)input.indeterminate=selectedOnPage>0&&!allOnPage;}} onChange={e=>changeSelection(visible,e.target.checked)}/></th>
-              <th>NO. WO</th><th>PELANGGAN / PEKERJAAN</th><th>LANGKAH BERIKUTNYA</th><th/>
+              <th scope="col" className="work-data-number">NO</th><th scope="col">NO. WO</th><th>PELANGGAN / PEKERJAAN</th><th className="work-task-cell">LANGKAH BERIKUTNYA</th><th/>
             </tr></thead>
             <tbody>{visible.map(w=>{
               const task=nextTask(w),needsWork=openIssues(w).length>0;
               const action=needsWork&&canEdit?'Lengkapi':'Detail';
+              const dataNumber=text((w.sourceRaw??w.raw).sequence);
               const open=()=>p.edit(w.id,task.tab);
               return <tr key={w.id}>
                 <td className="checkbox-cell"><input type="checkbox" aria-label={`Pilih WO ${w.raw.wo} baris ${w.sourceRow}`} checked={selected.has(w.id)} onChange={e=>changeSelection([w],e.target.checked)}/></td>
+                <td className="work-data-number">{dataNumber||'—'}</td>
                 <td><button className="wo-button" onClick={open}>{w.raw.wo}</button><small className="muted block">{w.raw.ulp}</small></td>
-                <td><strong className="truncate customer-name">{workLabel(w)}</strong><small className="muted block truncate">{w.raw.description}</small></td>
-                <td><span className={'workflow-task '+(needsWork?'':'done')}>{task.label}</span></td>
+                <td className="work-customer-cell"><strong className="truncate customer-name">{workLabel(w)}</strong><small className="muted block truncate">{w.raw.description}</small></td>
+                <td className="work-task-cell"><span className={'workflow-task '+(needsWork?'':'done')}>{task.label}</span></td>
                 <td><div className="row-actions"><button className="text-button" aria-label={`${action} WO ${w.raw.wo} baris ${w.sourceRow}`} onClick={open}>{action}</button>{canDelete&&<button className="icon-button danger-icon" aria-label={`Hapus WO ${w.raw.wo} baris ${w.sourceRow}`} onClick={()=>p.remove({type:'records',ids:[w.id]})}><Trash2 size={14}/></button>}</div></td>
               </tr>;
             })}</tbody>
@@ -151,7 +153,7 @@ export function DocumentWorkflow(p:Props) {
           {chosen.length>0&&canEdit&&<>{counts.assets>0&&<Button variant="secondary" onClick={()=>setAssetReview(true)}>Periksa semua aktiva terpilih</Button>}<button className="text-button" onClick={p.bulk}>Isi data yang sama sekaligus</button></>}
         </div>}
       </aside></div>
-      {correctionFilter&&<CorrectionList entries={corrections} filter={correctionFilter} setFilter={setCorrectionFilter} close={()=>setCorrectionFilter(null)} edit={p.edit} setup={p.setup} canSetup={isAdmin}/>}
+      {correctionFilter&&<CorrectionList entries={corrections} records={data.records} batches={data.batches} mode={mode} filter={correctionFilter} setFilter={setCorrectionFilter} close={()=>setCorrectionFilter(null)} edit={p.edit} setup={p.setup} canSetup={isAdmin}/>}
       <div className="workflow-footer selection-footer">
         <Button variant="ghost" onClick={()=>move(1)}><ArrowLeft size={15}/> Pilih data lain</Button>
         <div>

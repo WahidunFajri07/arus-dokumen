@@ -10,9 +10,11 @@ import {SupplementFields} from './supplement-fields';
 import {AssetScopePicker} from './asset-scope-picker';
 import {hasAssetEvidence,relevantAssetTypes,NETWORK_TYPES,GARDU_TYPES,sourceTransformers} from '../../shared/asset-scope';
 import {api,post,hasRole} from '../../shared/client';
+import type {Batch} from '../../shared/client';
+import {CorrectionDetails,correctionMessage} from './correction-details';
 
-type Props={record:WorkView;user:User;mode:Mode;onClose:()=>void;onRefresh:()=>Promise<void>;notify:(message:string,error?:boolean)=>void;initialTab?:string};
-export function RecordEditor({record,user,mode,onClose,onRefresh,notify,initialTab='surat'}:Props) {
+type Props={record:WorkView;matches:WorkView[];batches:Batch[];user:User;mode:Mode;onClose:()=>void;onRefresh:()=>Promise<void>;notify:(message:string,error?:boolean)=>void;initialTab?:string};
+export function RecordEditor({record,matches,batches,user,mode,onClose,onRefresh,notify,initialTab='surat'}:Props) {
   const [tab,setTab]=useState('surat'),[showAllAssets,setShowAllAssets]=useState(false),[supplement,setSupplement]=useState(record.supplement),[assets,setAssets]=useState(record.assets),[confirmed,setConfirmed]=useState(record.assetsConfirmed),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[reviewReasons,setReviewReasons]=useState<Record<string,string>>({}),[corrections,setCorrections]=useState<Record<string,string>>({}),[reason,setReason]=useState(''),[supplementReason,setSupplementReason]=useState('');
   const [noInstalledAssets,setNoInstalledAssets]=useState(!!record.noInstalledAssets);
   useEffect(()=>{setSupplement(record.supplement);setAssets(record.assets);setConfirmed(record.assetsConfirmed);setNoInstalledAssets(!!record.noInstalledAssets);setDirty(false);setCorrections({});setReason('');setSupplementReason('');},[record.id,record.revision]);
@@ -26,6 +28,7 @@ export function RecordEditor({record,user,mode,onClose,onRefresh,notify,initialT
   const canDeclareNoAssets=allowsNoInstalledAssets(record,mode)&&!hasAssetEvidence({raw:record.raw,assets});
   const save=()=>act(()=>api(`/records/${record.id}?mode=${mode}`,{method:'PATCH',body:JSON.stringify({revision:record.revision,supplement,supplementReason,assets,assetsConfirmed:confirmed,...(noInstalledAssets!==!!record.noInstalledAssets?{noInstalledAssets}:{}),...(Object.keys(corrections).length?{corrections,reason}:{})})}),'Perubahan tersimpan. Persetujuan sebelumnya dibatalkan.');
   const unresolved=record.issues.filter(i=>!i.resolved);
+  const batchesById=new Map(batches.map(batch=>[batch.id,batch]));
   return <Modal title={workLabel(record)} description={`WO ${record.raw.wo} · ${record.raw.ulp} · ${record.sourceSheet}, baris ${record.sourceRow}`} wide onClose={onClose} footer={<><div className="editor-footer-meta"><StatusBadge status={record.status}/>{dirty&&<span>Perubahan belum disimpan</span>}</div><div className="button-group">{!dirty&&reviewer&&['submitted','approved'].includes(record.status)&&<Button variant="ghost" disabled={busy} onClick={()=>{const reason=window.prompt('Alasan pengembalian (minimal 10 karakter)');if(reason)void act(()=>post(`/records/${record.id}/return`,{reason}),'Pekerjaan dikembalikan dengan alasan.');}}>Kembalikan</Button>}{operator&&<Button loading={busy} disabled={!dirty} onClick={save}><Save size={15}/> Simpan perubahan</Button>}{!dirty&&record.status==='ready'&&operator&&<Button loading={busy} onClick={()=>act(()=>post(`/records/${record.id}/submit`,{mode,revision:record.revision}),'Pekerjaan diajukan untuk pemeriksaan.')}><Send size={15}/> Ajukan persetujuan</Button>}{!dirty&&record.status==='submitted'&&reviewer&&<Button loading={busy} onClick={()=>act(()=>post(`/records/${record.id}/approve`,{mode,revision:record.revision}),'Snapshot pekerjaan disetujui.')}><ShieldCheck size={15}/> Setujui isi surat</Button>}</div></>}>
     <div className="detail-summary"><span><FileSpreadsheet size={17}/> Data sumber tersimpan</span><span>Revisi {record.revision}</span><span>{unresolved.length} hal perlu diselesaikan</span></div>
     <div className="tab-bar">{[['surat','Data surat'],['assets','Aktiva'],['issues',`Validasi (${unresolved.length})`],['source','Sumber & koreksi']].map(([key,label])=><button key={key} className={tab===key?'active':''} onClick={()=>setTab(key)}>{label}</button>)}</div>
@@ -35,16 +38,17 @@ export function RecordEditor({record,user,mode,onClose,onRefresh,notify,initialT
       {record.issues.some(isSharedSetupIssue)&&<div className="callout"><p>Pengaturan profil, satuan, atau template belum lengkap. Selesaikan melalui Pengaturan bersama pada daftar pekerjaan; pengaturan ini dipakai seluruh pekerjaan terkait.</p></div>}
       {dirty&&<div className="callout warning"><AlertTriangle size={17}/><p>Simpan perubahan data sebelum menerima hasil pemeriksaan.</p></div>}
       {record.issues.length===0?<div className="validation-success"><Check size={24}/><h3>Seluruh pemeriksaan terpenuhi</h3><p>Pekerjaan dapat diajukan untuk persetujuan.</p></div>:<div className="issue-list">
-        {record.issues.filter(i=>!isSharedSetupIssue(i)).map((issue:Issue)=>{
+        {record.issues.map((issue:Issue)=>{
           const key=issue.code+issue.field,reviewReason=reviewReasons[key]??'';
           const length=reviewReason.trim().length,remaining=REVIEW_REASON_MIN_LENGTH-length;
           const canAccept=!dirty&&!busy&&remaining<=0;
           const reasonHint=remaining>0
             ? `${length}/${REVIEW_REASON_MIN_LENGTH} karakter. Tambahkan ${remaining} karakter.`
             : `${length} karakter. Panjang minimum terpenuhi.`;
-          return <div key={key} className={'issue-card '+(issue.resolved?'issue-resolved':'')}>
-            <div className="issue-title"><Badge tone={issue.resolved?'green':issue.severity==='error'?'red':'amber'}>{issue.resolved?'Selesai':issue.severity==='error'?'Perlu diperbaiki':'Perlu pemeriksaan'}</Badge><code>{issue.code} &middot; {issue.field}</code></div>
-            <p>{issue.message}</p>
+          return <div key={issue.fingerprint} className={'issue-card '+(issue.resolved?'issue-resolved':'')}>
+            <div className="issue-title"><Badge tone={issue.severity==='info'?'neutral':issue.resolved?'green':issue.severity==='error'?'red':'amber'}>{issue.severity==='info'?'Informasi':issue.resolved?'Selesai':issue.severity==='error'?'Perlu diperbaiki':'Perlu pemeriksaan'}</Badge><code>{issue.code} &middot; {issue.field}</code></div>
+            <p className="issue-description">{correctionMessage(issue,record)}</p>
+            <CorrectionDetails work={record} issue={issue} mode={mode} batches={batchesById} matches={matches}/>
             {issue.field==='assetVolume'&&canDeclareNoAssets&&operator&&<Button variant="secondary" disabled={busy} onClick={()=>setTab('assets')}>Catat tidak ada aktiva</Button>}
             {issue.decision&&<div className="review-decision"><Check size={14}/><span>{issue.decision.reason}</span></div>}
             {issue.severity==='review'&&!issue.resolved&&reviewer&&<>

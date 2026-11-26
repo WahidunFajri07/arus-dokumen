@@ -74,6 +74,33 @@ test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and
   expect(errors).toEqual([]);
 });
 
+test('correction guidance shows the Excel cell and a duplicate outside the selection',async({page})=>{
+  await signInTestAdmin(page);
+  await openLegacyBatch(page);
+  const table=page.locator('.work-table');
+  await expect(table.locator('thead th').nth(1)).toHaveText('No. data');
+  await expect(table.locator('thead th').nth(2)).toHaveText('NO. WO');
+  await expect(table.getByRole('row').filter({has:page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true})}).locator('td').nth(1)).toHaveText('1');
+  await page.getByLabel('Cari pekerjaan').fill('260037');
+  await expect(table.locator('tbody td.work-data-number')).toHaveText(['33','34']);
+  await page.getByRole('checkbox',{name:'Pilih WO 260037 baris 38',exact:true}).check();
+  await page.getByRole('button',{name:/Periksa catatan/}).click();
+  const corrections=page.getByRole('region',{name:'Daftar perbaikan'});
+  await expect(corrections.getByRole('list',{name:'Pekerjaan yang perlu diperbaiki'}).locator('article')).toHaveCount(1);
+  await expect(corrections.getByText('NO WO · K38',{exact:true})).toBeVisible();
+  await expect(corrections.locator('.correction-comparisons')).toContainText('baris 39');
+  await expect(corrections.locator('.correction-comparisons')).toContainText('K39');
+  await expect(corrections.locator('.correction-instruction')).toContainText('BA terpisah');
+  await page.setViewportSize({width:390,height:844});
+  await expect(table.getByRole('cell',{name:'33',exact:true})).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await corrections.getByRole('button',{name:/Buka validasi/}).click();
+  const editor=page.getByRole('dialog');
+  await expect(editor.locator('.correction-comparisons')).toContainText('baris 39');
+  await expect(editor.getByText('NO WO · K38',{exact:true})).toBeVisible();
+  await expect.poll(()=>editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+});
+
 test('bulk selection preserves other pages and filters, and review follows the selected letter type',async({page})=>{
   await signInTestAdmin(page);
   await openLegacyBatch(page);

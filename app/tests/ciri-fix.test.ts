@@ -10,6 +10,7 @@ import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {CIRI_TEMPLATE_IDS} from '../shared/ciri-fix.ts';
 import {validate,type Template,type WorkView} from '../shared/domain.ts';
 import {printedTitleCell} from '../shared/templates.ts';
+import {correctionGuidance} from '../shared/correction-guidance.ts';
 
 const scratch=mkdtempSync(join(tmpdir(),'arus-ciri-test-'));
 process.env.ARUS_DATA_DIR=scratch;
@@ -237,6 +238,26 @@ test('the supplied WO workbook fills 346 rows and both CIRI FIX layouts fit real
   assert(works.every(w=>w.supplement.datePT===w.raw.startDate&&w.supplement.datePT===w.supplement.dateSTOP&&w.supplement.numberPT===w.supplement.numberSTOP));
   assert(works.every(w=>!w.supplement.makerName&&!w.supplement.party1Name&&!w.supplement.party2Name));
   assert.equal(works.filter(w=>w.assets.some(a=>a.transformers?.length)).length,91);
+  const guides=(work:typeof works[number])=>{
+    const {profile,templates}=snapshot(work,'paket');
+    const issues=validate(work,{profile,templates,duplicate:false,mode:'paket'});
+    const view:WorkView={...work,issues,profile,status:'review'};
+    return issues.map(issue=>({issue,...correctionGuidance(view,issue,'paket',sheet.mapping)}));
+  };
+  const transformerWork=works.find(work=>work.raw.wo==='260054')!;
+  const transformerGuide=guides(transformerWork).find(guide=>guide.issue.code==='V-07')!;
+  assert.match(transformerGuide.instruction,/pemasangan trafo/);
+  assert.deepEqual(transformerGuide.details,[
+    {label:`NYALA · ${sheet.mapping.energization}${transformerWork.sourceRow}`,value:String(transformerWork.raw.energization)},
+    {label:'Trafo di Aktiva',value:'1 × 100 kVA'},
+  ]);
+  const partial=guides(works.find(work=>work.raw.wo==='260124')!).find(guide=>guide.issue.code==='V-07')!;
+  assert.match(partial.instruction,/bagian yang sudah bertegangan/);
+  const empty=guides(works.find(work=>work.raw.wo==='260214')!).find(guide=>guide.issue.field==='assetVolume')!;
+  assert.match(empty.instruction,/pernyataan tidak ada aktiva terpasang/);
+  const wrongNumber={...transformerWork,supplement:{...transformerWork.supplement,numberPT:'NOMOR YANG KELIRU'}};
+  const numberGuide=guides(wrongNumber).find(guide=>guide.issue.code==='V-17'&&guide.issue.field==='numberPT')!;
+  assert(numberGuide.details.some(detail=>detail.label==='Nomor BA menurut Excel'&&detail.value===transformerWork.supplement.numberPT));
   const printable=works.filter(w=>w.assets.some(a=>a.state==='present'&&(a.quantity??0)>0));
   const samples=[printable[0],...printable.filter(w=>w.sourceRow===39),...[...printable].sort((a,b)=>String(b.raw.description).length-String(a.raw.description).length).slice(0,4)];
   for(const work of new Set(samples)){
