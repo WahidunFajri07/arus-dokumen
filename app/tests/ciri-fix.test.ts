@@ -182,6 +182,14 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
     const above=items.find(item=>item.text.trim()===(artifact.kind==='pt'?'BOX APP 3 FASA':'S U T R'))!;
     assert(Math.abs(vendor.x-above.x)<0.1);
     if(artifact.kind==='stop'){
+      const letterhead=items.find(item=>item.text==='UP3 CIREBON - ULP CIREBON KOTA')!;
+      const title=items.find(item=>/^BERITA\s+ACARA SERAH TERIMA/.test(item.text))!;
+      const subtitle=items.find(item=>item.text.replace(/\s/g,'')==='(STOP)')!;
+      const number=items.find(item=>/^No\.\s*:/.test(item.text))!;
+      const titleLineHeight=title.y-subtitle.y;
+      assert(titleLineHeight>0&&titleLineHeight<18);
+      assert(letterhead.y-title.y-titleLineHeight>=8);
+      assert(subtitle.y-number.y-titleLineHeight>=8);
       const boxes=items.filter(item=>/^BOX APP 3 FASA(?:\s*:|$)/.test(item.text.trim()));
       assert.equal(boxes.length,1);
       const box=boxes[0];

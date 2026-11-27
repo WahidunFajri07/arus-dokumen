@@ -2,7 +2,7 @@ import PDFDocument from 'pdfkit';
 import { existsSync } from 'node:fs';
 import type { Work, Profile, Template, Kind } from '../shared/domain.ts';
 import { dateLabel, formatVolume, text, validDate } from '../shared/domain.ts';
-import {templateProblems,type TemplateCell,type TemplateRow} from '../shared/templates.ts';
+import {printedTitleCell,templateProblems,type LetterLayout,type TemplateCell,type TemplateRow} from '../shared/templates.ts';
 import {dateProse,fillMergeText,mergeValues} from './merge-values.ts';
 import {assetConfirmationProblems,relevantAssetTypes} from '../shared/asset-scope.ts';
 import {usesCiriSource} from '../shared/ciri-fix.ts';
@@ -13,14 +13,33 @@ import {formatAssetVolume,type VolumeFormat} from '../shared/volume-display.ts';
 export type DocumentSnapshot = { work: Work; profile: Profile; templates: Template[]; mode: string; volumeFormat?: VolumeFormat };
 const SIGNATURE_LINE_WIDTH=96;
 const SIGNATURE_EXTRA_SPACE=3;
+const STOP_HEADING_GAP=12;
+const LETTER_NUMBER=/\{\{\s*nomor_surat\s*\}\}/;
 
 function compactEnergizationBody(rows:TemplateRow[]) {
-  const number=rows.findIndex(row=>row.cells.some(cell=>/\{\{\s*nomor_surat\s*\}\}/.test(cell.text)));
+  const number=rows.findIndex(row=>row.cells.some(cell=>LETTER_NUMBER.test(cell.text)));
   const closing=rows.findIndex((row,index)=>index>number&&row.cells.some(cell=>/^Demikian\b/i.test(cell.text.trim())));
   if(number<0||closing<0)return rows;
   return rows.flatMap((row,index)=>{
     if(index<=number||index>=closing||row.cells.length)return [row];
     return rows[index-1].cells.length?[{...row,height:Math.min(row.height,5)}]:[];
+  });
+}
+
+function spaceStopHeading(layout:LetterLayout,rows:TemplateRow[]) {
+  const heading=printedTitleCell(layout);
+  if(!heading)return rows;
+  const title=rows.findIndex(row=>row.cells.includes(heading));
+  const number=rows.findIndex((row,index)=>index>title&&row.cells.some(cell=>LETTER_NUMBER.test(cell.text)));
+  return rows.flatMap((row,index)=>{
+    if(index!==title&&index!==number)return [row];
+    let space=0;
+    let previous=index-1;
+    while(previous>=0&&rows[previous].cells.every(cell=>!cell.text.trim())){
+      space+=rows[previous].height;
+      previous--;
+    }
+    return previous>=0&&space<STOP_HEADING_GAP?[{height:STOP_HEADING_GAP-space,cells:[]},row]:[row];
   });
 }
 
@@ -69,7 +88,8 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     const visibleRows=custom.rows.filter(row=>!(row.cells.length===1&&row.cells[0].text==='{{aktiva_lainnya}}'&&!values.aktiva_lainnya));
     const nameFields=signatureFields(visibleRows,kind);
     let top=38;
-    for(const row of kind==='pt'?compactEnergizationBody(visibleRows):visibleRows){
+    const rows=kind==='pt'?compactEnergizationBody(visibleRows):spaceStopHeading(custom,visibleRows);
+    for(const row of rows){
       const content=[];
       for(let i=0;i<row.cells.length;i++){
         const cell=row.cells[i];
@@ -119,7 +139,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   const title=chosen?.title || (kind==='pt'?'BERITA ACARA PEMASUKKAN TEGANGAN':'BERITA ACARA SERAH TERIMA OPERASI PENGUSAHAAN');
   doc.font('Strong').fontSize(11).text(title,{align:'center',width});
   if(kind==='stop') doc.text('( S T O P )',{align:'center',width});
-  gap(8);
+  gap(kind==='stop'?STOP_HEADING_GAP:8);
   body(`No. : ${fallback(kind==='pt'?s.numberPT:s.numberSTOP)}`);
   bodyGap();
   const date=kind==='pt'?s.datePT:s.dateSTOP;
