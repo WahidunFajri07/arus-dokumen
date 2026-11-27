@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {execFileSync} from 'node:child_process';
 import {after,test} from 'node:test';
 import * as XLSX from 'xlsx';
-import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {getDocument,OPS} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {CIRI_TEMPLATE_IDS} from '../shared/ciri-fix.ts';
 import {validate,type Template,type WorkView} from '../shared/domain.ts';
 import {printedTitleCell} from '../shared/templates.ts';
@@ -74,13 +74,32 @@ function workbook() {
   return new Uint8Array(XLSX.write(book,{type:'buffer',bookType:'xlsx'}) as Buffer);
 }
 
-async function pdfItems(data:ArrayBuffer|Uint8Array) {
+async function pdfLayout(data:ArrayBuffer|Uint8Array,readLines=false) {
   const pdf=await getDocument({data:new Uint8Array(data),useSystemFonts:true}).promise;
   try {
     assert.equal(pdf.numPages,1);
-    const content=await(await pdf.getPage(1)).getTextContent();
-    return content.items.filter(item=>'str' in item).map(item=>({text:item.str,x:item.transform[4],y:item.transform[5]}));
+    const page=await pdf.getPage(1);
+    const content=await page.getTextContent();
+    const items=content.items.filter(item=>'str' in item).map(item=>({text:item.str,x:item.transform[4],y:item.transform[5]}));
+    const lines:{width:number;y:number;weight:number}[]=[];
+    if(readLines){
+      const {fnArray,argsArray}=await page.getOperatorList();
+      let weight=1;
+      fnArray.forEach((fn,i)=>{
+        if(fn===OPS.setLineWidth)weight=argsArray[i][0];
+        if(fn!==OPS.constructPath)return;
+        const [op,,bounds]=argsArray[i];
+        if(op===OPS.stroke&&bounds&&bounds[1]===bounds[3]){
+          lines.push({width:Math.round(bounds[2]-bounds[0]),y:page.view[3]-bounds[1],weight});
+        }
+      });
+    }
+    return {items,lines};
   } finally {await pdf.destroy();}
+}
+
+async function pdfItems(data:ArrayBuffer|Uint8Array) {
+  return (await pdfLayout(data)).items;
 }
 
 test('CIRI FIX resolves source rows and publishes the two mapped letters',async()=>{
@@ -218,20 +237,37 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
   assert(confirmed.assetsConfirmed);
   assert(!workspace.records.find(w=>w.id===ambiguous.id)!.assetsConfirmed);
   assert.deepEqual(confirmed.issues.map(i=>i.field),['wo','makerName','party1Name','party2Name']);
-  const source=snapshot(confirmed,'paket');
-  const pt=await pdfItems(await renderPDF({...source,profile:source.profile!},'pt'));
+  const snapshotForPdf=snapshot(confirmed,'paket');
+  const source={...snapshotForPdf,profile:snapshotForPdf.profile!};
+  const {items:pt,lines:ptLines}=await pdfLayout(await renderPDF(source,'pt'),true);
   const tl=pt.filter(item=>item.text.trim()==='TL Teknik');
   assert.equal(tl.length,2);
   const organization=pt.find(item=>/^Pada PT\. PLN/.test(item.text))!;
   const unit=pt.find(item=>/^UP3 Cirebon - ULP CIREBON KOTA$/i.test(item.text)&&item.y<organization.y)!;
   assert(tl[0].x<organization.x&&Math.abs(tl[0].y-organization.y)<1);
   assert.equal(organization.x,unit.x);
-  const signature=pt.find(item=>/^\(_+\)$/.test(item.text.trim()))!;
+  const number=pt.find(item=>/^No\./.test(item.text))!;
+  const date=pt.find(item=>/^Pada hari ini/.test(item.text))!;
+  const vendor=pt.find(item=>item.text.trim()==='Pelaksana')!;
+  const closing=pt.find(item=>/^Demikian\b/.test(item.text))!;
+  assert(number.y-date.y<24&&vendor.y-closing.y<24);
+  assert.deepEqual(ptLines.map(line=>line.width),[96]);
   const maker=pt.find(item=>item.text.trim()==='Yang membuat')!;
-  assert(unit.y>maker.y&&maker.y>signature.y&&signature.y>tl[1].y);
-  const stop=await pdfItems(await renderPDF({...source,profile:source.profile!},'stop'));
-  assert.equal(stop.filter(item=>/^\(_+\)$/.test(item.text.trim())).length,2);
+  assert(unit.y>maker.y&&maker.y>ptLines[0].y&&ptLines[0].y>tl[1].y);
+  const {items:stop,lines:stopLines}=await pdfLayout(await renderPDF(source,'stop'),true);
+  assert.deepEqual(stopLines.map(line=>line.width),[96,96]);
   assert.doesNotMatch(stop.map(item=>item.text).join(' '),/I\.\s*Manajer|II\.\s*Asman/i);
+  const supplement={...source.work.supplement,makerName:'Dewi Lestari',party1Name:'Eka',party2Name:'Nadia Rahmawati Hasan'};
+  const filled={...source,work:{...source.work,supplement}};
+  for(const [kind,names] of [['pt',[supplement.makerName]],['stop',[supplement.party1Name,supplement.party2Name]]] as const){
+    const {items,lines}=await pdfLayout(await renderPDF(filled,kind),true);
+    assert.deepEqual(lines.map(line=>[line.width,line.weight]),names.map(()=>[96,0.85]));
+    names.forEach((name,index)=>{
+      const signature=items.findLast(item=>item.text.includes(name))!;
+      const gap=signature.y-lines[index].y;
+      assert(gap>=4&&gap<=8);
+    });
+  }
 });
 
 test('CIRI FIX prioritizes same-row transformers, supplements missing detail and exposes ambiguous allocations',async()=>{

@@ -2,7 +2,7 @@ import PDFDocument from 'pdfkit';
 import { existsSync } from 'node:fs';
 import type { Work, Profile, Template, Kind } from '../shared/domain.ts';
 import { dateLabel, formatVolume, text, validDate } from '../shared/domain.ts';
-import {templateProblems} from '../shared/templates.ts';
+import {templateProblems,type TemplateCell,type TemplateRow} from '../shared/templates.ts';
 import {dateProse,fillMergeText,mergeValues} from './merge-values.ts';
 import {assetConfirmationProblems,relevantAssetTypes} from '../shared/asset-scope.ts';
 import {usesCiriSource} from '../shared/ciri-fix.ts';
@@ -11,6 +11,37 @@ import {templateFields} from '../shared/document-fields.ts';
 import {formatAssetVolume,type VolumeFormat} from '../shared/volume-display.ts';
 
 export type DocumentSnapshot = { work: Work; profile: Profile; templates: Template[]; mode: string; volumeFormat?: VolumeFormat };
+const SIGNATURE_LINE_WIDTH=96;
+const SIGNATURE_EXTRA_SPACE=3;
+
+function compactEnergizationBody(rows:TemplateRow[]) {
+  const number=rows.findIndex(row=>row.cells.some(cell=>/\{\{\s*nomor_surat\s*\}\}/.test(cell.text)));
+  const closing=rows.findIndex((row,index)=>index>number&&row.cells.some(cell=>/^Demikian\b/i.test(cell.text.trim())));
+  if(number<0||closing<0)return rows;
+  return rows.flatMap((row,index)=>{
+    if(index<=number||index>=closing||row.cells.length)return [row];
+    return rows[index-1].cells.length?[{...row,height:Math.min(row.height,5)}]:[];
+  });
+}
+
+function signatureFields(rows:TemplateRow[],kind:Kind) {
+  const fields=new Map<string,TemplateCell>();
+  for(const {cells} of rows)for(const cell of cells){
+    const firstLine=cell.text.split('\n',1)[0].trim().replace(/^\((.*)\)$/,'$1');
+    const field=firstLine.match(/^\s*\{\{\s*(nama_pembuat|nama_pihak_pertama|nama_pihak_kedua)\s*\}\}\s*$/)?.[1];
+    if(field&&(field==='nama_pembuat')===(kind==='pt'))fields.set(field,cell);
+  }
+  return new Map([...fields].map(([field,cell])=>[cell,field]));
+}
+
+function drawSignatureLine(doc:PDFKit.PDFDocument,x:number,y:number,width:number,align:TemplateCell['align']) {
+  const remaining=width-SIGNATURE_LINE_WIDTH;
+  const alignedLeft=x+(align==='right'?remaining:align==='center'?remaining/2:0);
+  const maxLeft=doc.page.width-doc.page.margins.right-SIGNATURE_LINE_WIDTH;
+  const left=Math.max(doc.page.margins.left,Math.min(alignedLeft,maxLeft));
+  doc.save().lineWidth(0.85).moveTo(left,y).lineTo(left+SIGNATURE_LINE_WIDTH,y).stroke().restore();
+}
+
 export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=false): Promise<Buffer> {
   const {work, profile,templates}=snapshot, s=work.supplement;
   const chosen=templates.find(t=>t.kind===kind);
@@ -26,17 +57,19 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   const width=doc.page.width-90;
   const body=(v:string,options:Record<string,unknown>={})=> {doc.font('Body').fontSize(10).text(v,{width,lineGap:2,...options});};
   const gap=(points=8)=>{doc.y+=points;};
+  const bodyGap=(points=8)=>gap(kind==='pt'?Math.min(points,5):points);
   const custom=chosen?.layout;
   if(custom){
     const sans=custom.fontFamily==='sans';
     if(sans){doc.registerFont('SourceBody',existsSync('C:/Windows/Fonts/arial.ttf')?'C:/Windows/Fonts/arial.ttf':'Helvetica');doc.registerFont('SourceStrong',existsSync('C:/Windows/Fonts/arialbd.ttf')?'C:/Windows/Fonts/arialbd.ttf':'Helvetica-Bold');doc.registerFont('SourceItalic',existsSync('C:/Windows/Fonts/ariali.ttf')?'C:/Windows/Fonts/ariali.ttf':'Helvetica-Oblique');doc.registerFont('SourceStrongItalic',existsSync('C:/Windows/Fonts/arialbi.ttf')?'C:/Windows/Fonts/arialbi.ttf':'Helvetica-BoldOblique');}
     const bodyFont=sans?'SourceBody':'Body',strongFont=sans?'SourceStrong':'Strong';
-    const cellFont=(cell:import('../shared/templates.ts').TemplateCell)=>cell.italic&&sans?(cell.bold?'SourceStrongItalic':'SourceItalic'):cell.bold?strongFont:bodyFont;
+    const cellFont=(cell:TemplateCell)=>cell.italic&&sans?(cell.bold?'SourceStrongItalic':'SourceItalic'):cell.bold?strongFont:bodyFont;
     const problems=templateProblems(custom,kind);if(final&&problems.length){doc.end();await done;throw new Error(problems.join(' '));}
     const values=mergeValues(snapshot,kind);
+    const visibleRows=custom.rows.filter(row=>!(row.cells.length===1&&row.cells[0].text==='{{aktiva_lainnya}}'&&!values.aktiva_lainnya));
+    const nameFields=signatureFields(visibleRows,kind);
     let top=38;
-    for(const row of custom.rows){
-      if(row.cells.length===1&&row.cells[0].text==='{{aktiva_lainnya}}'&&!values.aktiva_lainnya)continue;
+    for(const row of kind==='pt'?compactEnergizationBody(visibleRows):visibleRows){
       const content=[];
       for(let i=0;i<row.cells.length;i++){
         const cell=row.cells[i];
@@ -54,11 +87,28 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
           const required=doc.widthOfString(value);
           if(required>w){size=Math.max(6,size*(w-1)/required);doc.fontSize(size);}
         }
-        content.push({cell,value,w,size,height:doc.heightOfString(value,{width:w,lineGap:1})+3});
+        const field=nameFields.get(cell);
+        const options={width:w,lineGap:field?1+SIGNATURE_EXTRA_SPACE:1,align:cell.align||'left'};
+        const height=doc.heightOfString(value,options)+3;
+        let printed=value,lineOffset:number|undefined;
+        if(field){
+          const [nameLine,...rest]=cell.text.split('\n');
+          const name=text(values[field])&&!/^_+$/.test(values[field])?fillMergeText(nameLine,values):' ';
+          printed=[name,...rest.map(line=>fillMergeText(line,values))].join('\n');
+          lineOffset=doc.heightOfString(name,options)-1;
+        }
+        content.push({cell,value,printed,w,size,height,lineOffset,options});
       }
       const height=Math.max(row.height,...content.map(c=>c.height));
       if(top+height>doc.page.height-43){doc.addPage();top=38;}
-      for(const {cell,value,w,size} of content){if(final&&/\[[^\]]*belum (?:diisi|diverifikasi)\]|#REF!|#VALUE!|\{\{|\}\}/.test(value)){doc.end();await done;throw new Error('V-15: Isian template belum lengkap atau mengandung error.');}doc.font(cellFont(cell)).fontSize(size).text(value,45+cell.x*width+2,top,{width:w,lineGap:1,align:cell.align||'left',underline:cell.underline||false});}
+      for(const {cell,value,printed,w,size,lineOffset,options} of content){
+        if(final&&/\[[^\]]*belum (?:diisi|diverifikasi)\]|#REF!|#VALUE!|\{\{|\}\}/.test(value)){
+          doc.end();await done;throw new Error('V-15: Isian template belum lengkap atau mengandung error.');
+        }
+        const x=45+cell.x*width+2;
+        doc.font(cellFont(cell)).fontSize(size).text(printed,x,top,{...options,underline:lineOffset===undefined&&!!cell.underline});
+        if(lineOffset!==undefined)drawSignatureLine(doc,x,top+lineOffset,w,cell.align);
+      }
       top+=height;
     }
     const count=doc.bufferedPageRange().count;
@@ -71,17 +121,17 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   if(kind==='stop') doc.text('( S T O P )',{align:'center',width});
   gap(8);
   body(`No. : ${fallback(kind==='pt'?s.numberPT:s.numberSTOP)}`);
-  gap();
+  bodyGap();
   const date=kind==='pt'?s.datePT:s.dateSTOP;
   body(`Pada hari ini, ${dateProse(date)}, bertempat di ${fallback(profile.office)}, ${profile.up3} - ULP ${profile.ulp}.`);
-  gap();
+  bodyGap();
   body('Kami yang bertanda tangan di bawah ini:');
-  gap(6);
+  bodyGap(6);
   if(kind==='pt') {
     body(`${fallback(s.supervisorTitle)} pada ${profile.company}, ${profile.division}, ${profile.up3} - ULP ${profile.ulp}.`);
-    gap();
+    bodyGap();
     body(`Telah melakukan Pengoperasian Jaringan Aset Distribusi di wilayah ${profile.company}, ${profile.up3} - ULP ${profile.ulp}, untuk pekerjaan ${fallback(work.raw.description)} (${fallback(work.raw.customer)}).`);
-    gap();
+    bodyGap();
     body('Adapun volume fisik yang terpasang atas aktiva-aktiva adalah sebagai berikut:');
   } else {
     body(`I. ${fallback(s.party1Name)} : ${fallback(s.party1Title)} pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}, selanjutnya disebut PIHAK PERTAMA.`);
@@ -92,7 +142,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     gap();
     body('1. PIHAK PERTAMA menyerahkan kepada PIHAK KEDUA dan PIHAK KEDUA menerima dari PIHAK PERTAMA atas aktiva-aktiva:');
   }
-  gap(7);
+  bodyGap(7);
   const phbtm=['LBS','TP','CB','VT metering'];
   const base=kind==='pt'?['SUTM','SUTR','PMCB','PHBTM','Gardu Cantol','Gardu Portal','Gardu Tembok','BOX APP 3 FASA']:['SUTM','SKTM','SLTM INDOOR','Gardu Cantol','Gardu Portal','Gardu Tembok','SUTR'];
   const relevant=relevantAssetTypes(work.raw,work.assets);
@@ -113,7 +163,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   doc.font('Body').fontSize(9.5).text('Pelaksana',56,y,{width:130}).text(':',190,y,{width:10}).text(fallback(work.raw.vendor),202,y,{width:345});
   if(kind==='stop') { const y2=doc.y+3; doc.text('No. SP/SPK',56,y2,{width:130}).text(':',190,y2,{width:10}).text(s.spkFull||`${fallback(work.raw.spkPartial)} (nomor parsial terkonfirmasi)`,202,y2,{width:345}); }
   doc.x=45;
-  gap(9);
+  bodyGap(9);
   if(kind==='stop') {
     body('Termasuk segala hak dan kewajiban serta tanggung jawab atas pengelolaan pengusahaan dan pemanfaatannya secara rutin aktiva tersebut.');
     gap(6);
@@ -126,7 +176,8 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   const signature=(x:number,label:string,party:string,name:string,title:string)=> {
     doc.font('Body').fontSize(10).text(label,x,signatureY,{width:220,align:'center'});
     doc.font('Strong').text(party,x,doc.y+2,{width:220,align:'center'});
-    doc.font('Strong').text(fallback(name),x,signatureY+70,{width:220,align:'center',underline:true});
+    doc.font('Strong').text(text(name)||' ',x,signatureY+70,{width:220,align:'center',lineGap:SIGNATURE_EXTRA_SPACE});
+    drawSignatureLine(doc,x,doc.y-1,220,'center');
     doc.font('Body').text(fallback(title),x,doc.y+2,{width:220,align:'center'});
   };
   if(kind==='pt') {
