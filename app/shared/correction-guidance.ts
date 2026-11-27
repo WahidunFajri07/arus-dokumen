@@ -1,5 +1,6 @@
 import {allowsNoInstalledAssets,ciriNumber,usesCiriSource} from './ciri-fix.ts';
 import {text,type Issue,type Mode,type SourceField,type Supplement,type WorkView} from './domain.ts';
+import {isSignerName,letterDate} from './letter-data.ts';
 import {IMPORT_FIELDS,type ImportField,type ImportMapping} from './import-mapping.ts';
 import {hasAssetEvidence,sourceTransformers,unresolvedAssetTypes} from './asset-scope.ts';
 import {supplementSource} from './supplement-source.ts';
@@ -10,8 +11,7 @@ export const correctionFieldLabel=(field:string)=>IMPORT_FIELDS.find(([key])=>ke
 const sourceVolumes=['jtr','jtm','trafo50','trafo100','trafo160','trafo250'] as const;
 const transformerSummary=(transformers:{quantity:number;capacity:number}[])=>transformers.map(({quantity,capacity})=>`${quantity} × ${capacity} kVA`).join(', ')||'Belum ada rincian';
 export const ciriSourceForLetterField=(work:WorkView,field:string)=>
-  (field==='datePT'||field==='numberPT')&&usesCiriSource(work,'pt')||
-  (field==='dateSTOP'||field==='numberSTOP')&&usesCiriSource(work,'stop');
+  field==='numberPT'&&usesCiriSource(work,'pt')||field==='numberSTOP'&&usesCiriSource(work,'stop');
 export const duplicateWONote=/double\s+wo|wo\s+ganda/i;
 
 const statusChecks:readonly [RegExp,string][]=[
@@ -55,26 +55,20 @@ export function correctionGuidance(work:WorkView,issue:Issue,mode:Mode,mapping?:
   }
   if(code==='V-08')return action('Cocokkan volume nol pada Excel dengan berita acara atau hasil ukur. Lengkapi volume yang benar di Aktiva, lalu jelaskan dasar pemeriksaan di Validasi.',...relevantVolumes);
   if(code==='V-13')return action('Cocokkan nomor parsial dengan dokumen SP/SPK. Isi nomor lengkap di Data surat, atau terima dengan alasan jika nomor parsial memang sah.',raw('spkPartial'),letter('spkFull'));
-  if(code==='V-14'&&field==='transformers')return action('Bandingkan jumlah unit per kapasitas. Perbaiki jenis gardu, jumlah, atau kapasitas di Aktiva, lalu jelaskan jika selisihnya sesuai realisasi.',{label:'Trafo dari data sumber',value:transformerSummary(sourceTransformers(work.raw))},transformers);
+  if(code==='V-18'&&field==='garduAllocation')return action('Cocokkan setiap trafo dengan gardu yang terkait. Lengkapi jenis gardu, jumlah dan kapasitas pada tab Aktiva, simpan, lalu catat dasar konfirmasinya di Validasi.',...(work.garduImport?.issue?.details??[]),transformers);
+  if(code==='V-14'&&field==='transformers')return action('Bandingkan jumlah unit per kapasitas. Perbaiki jenis gardu, jumlah, atau kapasitas di Aktiva, lalu jelaskan jika selisihnya sesuai realisasi.',{label:'Trafo dari data sumber',value:transformerSummary(work.garduImport?.transformers??sourceTransformers(work.raw))},transformers);
   if(code==='V-14')return action('Cocokkan total SUTR dengan JTR dan total jaringan TM dengan JTM. Perbaiki volume atau satuan di Aktiva, lalu jelaskan selisih yang terverifikasi.',raw('jtr'),raw('jtm'));
   if(code==='V-16')return action('Salin nomor BA Pemasukan Tegangan yang benar ke isian Referensi BA Pemasukan Tegangan pada Data surat.',letter('attachmentReference'),letter('numberPT'));
+  if(code==='V-17'&&field==='startDate'){
+    const date=letterDate(work);
+    const details=date.sources.map(source=>({label:source.label,value:display(source.value)}));
+    return action('Periksa tanggal pada baris ini. Pilih satu kolom tanggal yang benar saat mengimpor Excel. Isi atau perbaiki sel di Excel jika nilainya kosong atau salah.',...(details.length?details:[raw('startDate')]));
+  }
   if(code==='V-17'||(code==='V-04'&&ciriSourceForLetterField(work,field))){
-    const isNumber=field==='numberPT'||field==='numberSTOP';
-    const inputs=isNumber?[raw('sequence'),raw('ulp'),raw('startDate'),{label:'Nomor BA menurut Excel',value:ciriNumber(original)||'Belum dapat disusun'}]:[raw('startDate')];
+    const inputs=[raw('sequence'),raw('ulp'),raw('startDate'),{label:'Nomor BA menurut Excel',value:ciriNumber(original)||'Belum dapat disusun'}];
     return action('Periksa nilai dan pemetaan kolom pada baris Excel ini. Jika sumber atau pemetaannya keliru, perbaiki saat impor. CIRI FIX mengambil nilai ini dari Excel.',...inputs,letter(field as keyof Supplement));
   }
-  if(code==='V-11'){
-    if(field==='documentDates')return action('Cocokkan tanggal kedua BA dengan tanggal kejadian. Koreksi di Data surat atau jelaskan pengecualian di Validasi.',letter('datePT'),letter('dateSTOP'));
-    if(field==='startDate'||field==='endDate'||field==='workDates')return action('Periksa format tanggal dan urutan periode pekerjaan di Excel.',...(field==='workDates'?[raw('startDate'),raw('endDate')]:[raw(field)]));
-    return action(ciriSourceForLetterField(work,field)?'Periksa format tanggal dan pemetaan pada baris Excel.':'Cocokkan dengan tanggal kejadian, lalu isi tanggal yang valid di Data surat.',letter(field as keyof Supplement));
-  }
-  if(code==='V-12'){
-    if(field==='profile')return action('Minta Admin melengkapi dan mengesahkan identitas serta masa berlaku profil ULP di Template & master.',profile);
-    const signature=field==='maker'?['makerName','makerTitle','datePT'] as const:field==='party1'?['party1Name','party1Title','dateSTOP'] as const:field==='party2'?['party2Name','party2Title','dateSTOP'] as const:undefined;
-    const details=signature?signature.map(letter):[letter(field as keyof Supplement)];
-    const period=work.profile?`${display(work.profile.validFrom)} sampai ${display(work.profile.validUntil)}`:'Belum tersedia';
-    return action('Cocokkan tanggal BA dengan masa berlaku profil dan penugasan. Perbarui isian sesuai dokumen atau minta Admin mengesahkan penugasan yang berlaku.',profile,{label:'Masa berlaku profil',value:period},...details);
-  }
+  if(code==='V-12'&&field==='profile')return action('Minta Admin melengkapi dan mengesahkan identitas profil ULP di Template & master.',profile);
   if(field.startsWith('template:'))return action('Pilih template aktif yang sesuai di Template untuk proses ini, atau minta Admin mengaktifkannya melalui Template & master.');
   if(field==='assetCoverage')return action('Bandingkan aktiva terpasang dengan baris yang tersedia di template. Pilih template yang memuat aktiva tersebut atau minta Admin menambah isian aktiva.',{label:'Aktiva terpasang',value:installed.map(asset=>asset.type).join(', ')||'Belum tercatat'});
   if(field==='units')return action('Minta Admin mencocokkan satuan dan pemetaan jaringan dengan workbook, lalu konfirmasi satuan pada profil ULP.',profile,raw('jtr'),raw('jtm'));
@@ -98,6 +92,7 @@ export function correctionGuidance(work:WorkView,issue:Issue,mode:Mode,mapping?:
     return action('Cocokkan jumlah dan kapasitas trafo dengan rincian pemasangan. Lengkapi rincian gardu pada tab Aktiva.',detail,{label:'Trafo pada gardu ini',value:transformerSummary(asset.transformers??[])});
   }
   if(Object.hasOwn(work.raw,field))return action('Cocokkan nilai dengan Excel atau dokumen pendukung. Simpan nilai yang benar beserta alasannya melalui Sumber & koreksi.',raw(field as SourceField));
+  if(isSignerName(field))return action('Isi nama petugas di Pemeriksaan Surat. Jika nama petugas sama untuk beberapa pekerjaan, gunakan Isi data yang sama sekaligus.',{label:correctionFieldLabel(field),value:'Diisi manual'});
   if(Object.hasOwn(work.supplement,field))return action('Periksa nilai pada Excel atau dokumen pendukung, lalu lengkapi isian yang sesuai pada Data surat.',letter(field as keyof Supplement));
   return action('Cocokkan temuan dengan baris sumber dan dokumen realisasi. Perbarui data terkait atau catat hasil pemeriksaannya.');
 }

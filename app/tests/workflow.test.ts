@@ -19,15 +19,15 @@ async function req(url:string,method='GET',body?:unknown){const response=await f
 async function ok(url:string,method='GET',body?:unknown){const result=await req(url,method,body);assert.equal(result.response.status,200,JSON.stringify(result.data));return result.data;}
 async function upload(includeCompanions:boolean){const form=new FormData();form.append('file',new Blob([new Uint8Array(source)]),'DUMMY.xlsx');const response=await fetch(base+'/imports/inspect',{method:'POST',headers:{Cookie:cookie,'X-Requested-With':'arus'},body:form});assert.equal(response.status,200);const inspected=await response.json() as any;assert.equal(inspected.companions.length,2);const main=inspected.sheets.find((s:any)=>s.name==='DATA DUMMY');return ok('/imports','POST',{uploadId:inspected.id,sheet:main.name,headerRow:main.headerRow,mapping:main.mapping,includeCompanions});}
 after(async()=>{await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));db.close();rmSync(scratch,{recursive:true,force:true});});
-test('guided import reads companion data without confirming assets, officials, profiles, or templates',async()=>{
+test('guided import reads workbook dates and companion data while leaving names and confirmations for review',async()=>{
   const setup=await req('/auth/setup','POST',{name:'WORKFLOW ADMIN UJI',email:'flow@arus.test',password:'workflow-test-password'});cookie=setup.response.headers.get('set-cookie')!.split(';')[0];
   const imported=await upload(true);assert.equal(imported.count,10);assert.equal(imported.completed,10);
   let ws=await ok('/workspace');
-  for(const w of ws.records){assert.match(w.supplement.numberPT,/BA.PT/);assert.match(w.supplement.party1Name,/DUMMY/);assert.match(w.supplement.spkFull,/DUMMY/);assert.equal(w.supplement.datePT.slice(0,7),'2026-02');assert.equal(w.assetsConfirmed,false);assert(!w.assets.some((a:any)=>a.state==='unknown'));assert(!w.issues.some((i:any)=>i.code==='V-04'||i.code==='V-13'||i.field==='transformers'));assert(w.issues.some((i:any)=>i.field==='assets'));}
+  for(const w of ws.records){assert.match(w.supplement.numberPT,/BA.PT/);assert.equal(w.supplement.party1Name,'');assert.match(w.supplement.spkFull,/DUMMY/);assert.equal(w.supplement.datePT.slice(0,7),'2026-02');assert.equal(w.supplement.datePT,w.supplement.dateSTOP);assert.equal(w.assetsConfirmed,false);assert(!w.assets.some((a:any)=>a.state==='unknown'));assert(!w.issues.some((i:any)=>i.code==='V-13'||i.field==='transformers'));assert(w.issues.some((i:any)=>i.field==='party1Name'));assert(w.issues.some((i:any)=>i.field==='assets'));}
   const underground=ws.records.find((w:any)=>w.raw.wo==='DUMMY-WO-2026-007');assert.equal(underground.assets.find((a:any)=>a.type==='SKTM').quantity,.1);assert.equal(underground.assets.find((a:any)=>a.type==='SUTM').state,'na');
   assert(ws.profiles.every((p:any)=>!p.confirmed&&!p.officials?.length));assert(ws.templates.every((t:any)=>!t.active));
-  const first=ws.records[0];assert.equal(nextTask(first).tab,'assets');assert.equal(issueGroup({code:'V-12',field:'datePT'} as any),'setup');
-  assert.equal(first.supplementSources.datePT.kind,'excel');assert.equal(first.supplementSources.datePT.value,first.supplement.datePT);assert.match(first.supplementSources.datePT.label,/DATA SURAT/);
+  const first=ws.records[0];assert.equal(nextTask(first).tab,'surat');assert.equal(issueGroup({code:'V-17',field:'startDate'} as any),'surat');
+  assert.equal(first.supplementSources.datePT.kind,'excel');assert.equal(first.supplementSources.datePT.value,first.supplement.datePT);assert.match(first.supplementSources.datePT.label,/DATA DUMMY, O6/);
   assert.equal((await req(`/records/${first.id}/submit`,'POST',{mode:'paket',revision:first.revision})).response.status,400);
   const recordIds=ws.records.map((w:any)=>w.id);
   await ok('/records/bulk','POST',{ids:recordIds,revisions:Object.fromEntries(ws.records.map((w:any)=>[w.id,w.revision])),supplement:{},assetsConfirmed:true});

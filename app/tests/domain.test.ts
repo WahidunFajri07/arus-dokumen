@@ -28,7 +28,7 @@ test('XLSX workbook: merged headers, 346 candidates, footer excluded, hidden she
   assert.equal(data.parsed.filter(r=>r.raw.energization!=='SELESAI DAN NYALA').length,12);
   assert.equal(data.parsed.filter(r=>['jtr','jtm','trafo50','trafo100','trafo160','trafo250'].every(k=>r.raw[k as keyof typeof r.raw]===0)).length,9);
   assert.equal(data.parsed[0].raw.startDate,'2026-01-02');
-  assert.equal(data.parsed[0].raw.endDate,'2026-02-01');
+  assert.equal(data.parsed[0].raw.endDate,null);
   assert.equal(data.parsed[0].raw.jtm,0.19766666666666666);
   assert.equal(createHash('sha256').update(file).digest('hex'),digest);
 });

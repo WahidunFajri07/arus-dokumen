@@ -68,6 +68,11 @@ test('Cirebon workbook maps both letter forms before saving a draft',async()=>{
  const padded:LetterLayout=await ok('/master-files/layout','POST',{uploadId:uploaded.data.uploadId,sheet:sheet.name,range:'A1:L55',kind:'pt'});
  assert.deepEqual(templateProblems(padded,'pt'),[]);
  assert.equal(padded.rows.at(-1)?.cells[0].id,'J44');
+ const introduction=padded.rows.slice(13,15).map(row=>row.cells.map(cell=>[cell.id,cell.text]));
+ assert.deepEqual(introduction,[
+  [['A14','{{jabatan_pembuat}}'],['E14',':'],['F14','Pada {{perusahaan}} {{unit_induk}}']],
+  [['F15','{{up3}} - ULP {{ulp}}']],
+ ]);
  const workbook=XLSX.read(bytes,{type:'buffer'}),older=workbook.Sheets[sheet.name];
  XLSX.utils.sheet_add_aoa(older,[['TL .Teknik']],{origin:'J38'});
  delete older.J44;
@@ -81,9 +86,13 @@ test('Cirebon workbook maps both letter forms before saving a draft',async()=>{
  assert.equal(autoMapCirebonTemplate(both,'pt'),undefined);
 });
 test('profile extraction is a proposal, preserves masters, rejects ambiguous rows and skips hidden sheets',async()=>{
- const bytes=sampleProfiles(),before=JSON.stringify(profiles()),uploaded=await upload(bytes,'profiles.xlsx');assert.equal(uploaded.r.status,200);assert.equal(uploaded.data.profiles[0].fields.office,'KANTOR DUMMY');assert.equal(uploaded.data.profiles[0].officials.length,3);assert.equal(JSON.stringify(profiles()),before);
+ const bytes=sampleProfiles(),before=JSON.stringify(profiles()),uploaded=await upload(bytes,'profiles.xlsx');assert.equal(uploaded.r.status,200);assert.equal(uploaded.data.profiles[0].fields.office,'KANTOR DUMMY');assert.equal(uploaded.data.profiles[0].officials,undefined);assert.equal(JSON.stringify(profiles()),before);
  const book=XLSX.read(bytes,{type:'buffer'}),rows=XLSX.utils.sheet_to_json<any[]>(book.Sheets.PROFIL,{header:1});rows.push(rows[1]);book.Sheets.PROFIL=XLSX.utils.aoa_to_sheet(rows);assert.throws(()=>profileCandidates(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),'duplicate.xlsx'),/berulang/);
- const hidden=XLSX.read(bytes,{type:'buffer'});hidden.Workbook={Sheets:[{name:'PROFIL',Hidden:1},{name:'PEJABAT',Hidden:1}]};assert.equal(profileCandidates(XLSX.write(hidden,{type:'buffer',bookType:'xlsx'}),'hidden.xlsx')[0].officials.length,0);
+ const hidden=XLSX.read(bytes,{type:'buffer'});hidden.Workbook={Sheets:[{name:'PROFIL',Hidden:1}]};assert.deepEqual(profileCandidates(XLSX.write(hidden,{type:'buffer',bookType:'xlsx'}),'hidden.xlsx')[0].fields,{});
+ const legacy=XLSX.read(bytes,{type:'buffer'});
+ XLSX.utils.sheet_add_aoa(legacy.Sheets.PROFIL,[['Berlaku sejak','Berlaku sampai'],['2026-02-07','2026-11-24']],{origin:'I1'});
+ const candidate=profileCandidates(XLSX.write(legacy,{type:'buffer',bookType:'xlsx'}),'legacy.xlsx')[0];
+ assert.equal(candidate.fields.validFrom,undefined);assert.equal(candidate.fields.validUntil,undefined);
  const word=profileCandidates(await sampleWord('pt',['Badan usaha: PT ORGANISASI DUMMY','UP3: UP3 DUMMY','ULP: CIREBON KOTA','Kantor: KANTOR DUMMY WORD','Kota: KOTA DUMMY']),'profile.docx');assert.equal(word[0].fields.office,'KANTOR DUMMY WORD');assert.equal(word[0].fields.company,'PT ORGANISASI DUMMY');assert.equal(word[0].ulp,'CIREBON KOTA');
  const p=profiles()[0],{id,version,...body}=p;assert.equal((await request('/profiles/'+id,'PUT',{...body,expectedVersion:version-1})).r.status,409);assert.equal(JSON.stringify(profiles()),before);
  assert.throws(()=>excelLayout(sampleExcel('pt'),'template.xlsx','BA PT','A1:Z999'),/maksimal/);

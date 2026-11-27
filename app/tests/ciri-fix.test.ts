@@ -11,15 +11,17 @@ import {CIRI_TEMPLATE_IDS} from '../shared/ciri-fix.ts';
 import {validate,type Template,type WorkView} from '../shared/domain.ts';
 import {printedTitleCell} from '../shared/templates.ts';
 import {correctionGuidance} from '../shared/correction-guidance.ts';
+import {issueGroup} from '../shared/workflow.ts';
 
 const scratch=mkdtempSync(join(tmpdir(),'arus-ciri-test-'));
 process.env.ARUS_DATA_DIR=scratch;
 const {app}=await import('../server/api.ts');
-const {db,records,getWork,snapshot,templates,getTemplateById}=await import('../server/store.ts');
+const {db,records,getWork,snapshot,templates,getTemplateById,saveTemplate}=await import('../server/store.ts');
 const {inspectBook,commitImport}=await import('../server/importer.ts');
 const {renderPDF}=await import('../server/pdf.ts');
 const {renderExcel}=await import('../server/excel.ts');
 const {recoverVolumeSources}=await import('../server/recover-volume-sources.ts');
+const {recoverCiriGardu}=await import('../server/recover-ciri-gardu.ts');
 const {checkSequenceClaims}=await import('../server/sequences.ts');
 const server=app.listen(0,'127.0.0.1');
 await once(server,'listening');
@@ -93,7 +95,7 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
   assert.deepEqual([sheet.mapping.sequence,sheet.mapping.startDate,sheet.mapping.vendor,sheet.mapping.makerName,sheet.mapping.party1Name,sheet.mapping.party2Name],['A','H','G','O','P','Q']);
   const imported=await(await request('/imports','POST',{uploadId:inspection.id,sheet:sheet.name,headerRow:sheet.headerRow,mapping:sheet.mapping})).json() as any;
   assert.equal(imported.count,4);
-  assert.match(imported.warnings[0],/Baris 5.*kapasitas trafo/);
+  assert.match(imported.warnings[0],/Baris 5.*sheet detail/);
   const [first,second,ambiguous]=records();
   const {profile,templates:selectedTemplates}=snapshot(first,'paket');
   const needsStatusReview=(energization:string,selected=selectedTemplates)=>validate({...first,raw:{...first.raw,energization}},{profile,templates:selected,duplicate:false,mode:'paket'}).some(i=>i.code==='V-07');
@@ -116,7 +118,8 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
   await request(`/records/${first.id}`,'PATCH',{revision:first.revision,supplement:{datePT:'2026-02-02'}},400);
   await request(`/records/${first.id}`,'PATCH',{revision:first.revision,noInstalledAssets:true},400);
 
-  const view=await(await request(`/records/${first.id}`,'PATCH',{revision:first.revision,assetsConfirmed:true})).json() as WorkView;
+  const {makerName,party1Name,party2Name}=first.supplement;
+  const view=await(await request(`/records/${first.id}`,'PATCH',{revision:first.revision,assetsConfirmed:true,supplement:{makerName,party1Name,party2Name}})).json() as WorkView;
   assert.deepEqual(view.issues.map(i=>i.code),['V-05']);
   const short=await(await request(`/records/${first.id}/review`,'POST',{revision:view.revision,mode:'paket',code:'V-05',field:'wo',reason:' 12345678901234 '},400)).json() as {error:string};
   assert.match(short.error,/minimal 15 karakter/);
@@ -214,23 +217,87 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
   const confirmed=workspace.records.find(w=>w.id===second.id)!;
   assert(confirmed.assetsConfirmed);
   assert(!workspace.records.find(w=>w.id===ambiguous.id)!.assetsConfirmed);
-  assert.deepEqual(confirmed.issues.map(i=>i.code),['V-05']);
+  assert.deepEqual(confirmed.issues.map(i=>i.field),['wo','makerName','party1Name','party2Name']);
   const source=snapshot(confirmed,'paket');
-  const pt=await pdfItems(await renderPDF({...source,profile:source.profile!},'pt',true));
+  const pt=await pdfItems(await renderPDF({...source,profile:source.profile!},'pt'));
   const tl=pt.filter(item=>item.text.trim()==='TL Teknik');
-  assert.equal(tl.length,1);
+  assert.equal(tl.length,2);
+  const organization=pt.find(item=>/^Pada PT\. PLN/.test(item.text))!;
+  const unit=pt.find(item=>/^UP3 Cirebon - ULP CIREBON KOTA$/i.test(item.text)&&item.y<organization.y)!;
+  assert(tl[0].x<organization.x&&Math.abs(tl[0].y-organization.y)<1);
+  assert.equal(organization.x,unit.x);
   const signature=pt.find(item=>/^\(_+\)$/.test(item.text.trim()))!;
-  assert(pt.find(item=>item.text.trim()==='Yang membuat')!.y>signature.y&&signature.y>tl[0].y);
-  const stop=await pdfItems(await renderPDF({...source,profile:source.profile!},'stop',true));
+  const maker=pt.find(item=>item.text.trim()==='Yang membuat')!;
+  assert(unit.y>maker.y&&maker.y>signature.y&&signature.y>tl[1].y);
+  const stop=await pdfItems(await renderPDF({...source,profile:source.profile!},'stop'));
   assert.equal(stop.filter(item=>/^\(_+\)$/.test(item.text.trim())).length,2);
   assert.doesNotMatch(stop.map(item=>item.text).join(' '),/I\.\s*Manajer|II\.\s*Asman/i);
+});
+
+test('CIRI FIX prioritizes same-row transformers, supplements missing detail and exposes ambiguous allocations',async()=>{
+  const book=XLSX.utils.book_new();
+  const headers=['NO','ULP','NO WO','NAMA PELANGGAN DARI RAB','PEKERJAAN','NO SPK (HANYA ANGKA)','VENDOR','TANGGAL','SUTR','SUTM','CANTOL','PORTAL','TEMBOK','TL TEKNIK','MANAJER ULP','ASMAN JARINGAN','NYALA','TRAFO 50','TRAFO 100','TRAFO 160','TRAFO 250'];
+  const examples=[
+    {wo:'GARDU-UTAMA',gardu:[1,'-','-'],main:['-',1,'-','-'],detail:[1,'-','-','-']},
+    {wo:'GARDU-DETAIL',gardu:['-',1,'-'],main:['-','-','-','-'],detail:['-','-','-',1]},
+    {wo:'GARDU-PELENGKAP',gardu:[2,'-','-'],main:[1,'-','-','-'],detail:[1,1,'-','-']},
+    {wo:'GARDU-CAMPUR-JELAS',gardu:[1,1,'-'],main:['-',1,'-',1],detail:['-','-','-','-']},
+    {wo:'GARDU-CAMPUR-RAGU',gardu:[1,1,'-'],main:['-',2,'-','-'],detail:['-',1,'-',1]},
+    {wo:'TRAFO-SAJA',gardu:['-','-','-'],main:[1,'-','-','-'],detail:['-','-','-','-']},
+  ];
+  const main=examples.map(({wo,gardu,main},index)=>[101+index,'CIREBON KOTA',wo,'PELANGGAN GARDU','RINCIAN GARDU','123','VENDOR UJI',46060,0,0,...gardu,'TL Teknik','Manajer ULP','Asman Jaringan UP3 Cirebon','SELESAI DAN NYALA',...main]);
+  const detail=examples.map(({wo,detail})=>[wo,'CIREBON KOTA','123','PELANGGAN GARDU','RINCIAN GARDU',...detail]);
+  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([headers,...main]),'Pekerjaan');
+  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['NO WO','ULP','NO SPK (HANYA ANGKA)','NAMA PELANGGAN DARI RAB','PEKERJAAN','TRAFO 50','TRAFO 100','TRAFO 160','TRAFO 250'],...detail]),'Detail trafo');
+  const form=new FormData();
+  form.append('file',new Blob([new Uint8Array(XLSX.write(book,{bookType:'xlsx',type:'buffer'}))]),'Gardu satu baris.xlsx');
+  const scan=await(await request('/imports/inspect','POST',form)).json() as any;
+  const sheet=scan.sheets.find((s:any)=>s.name==='Pekerjaan');
+  const result=await(await request('/imports','POST',{uploadId:scan.id,sheet:sheet.name,headerRow:sheet.headerRow,mapping:sheet.mapping})).json() as any;
+  assert.equal(result.warnings.length,2);
+  const ws=await(await request('/workspace')).json() as {records:WorkView[]};
+  const work=(wo:string)=>ws.records.find(record=>record.batchId===result.id&&record.raw.wo===wo)!;
+  const primary=work('GARDU-UTAMA'),fallback=work('GARDU-DETAIL'),combined=work('GARDU-PELENGKAP');
+  const capacity=(record:WorkView,type:string)=>record.assets.find(asset=>asset.type===type)?.transformers?.map(t=>[t.quantity,t.capacity]);
+  assert.deepEqual([primary.garduImport?.source,fallback.garduImport?.source,combined.garduImport?.source],['main','detail','combined']);
+  assert.deepEqual(capacity(primary,'Gardu Cantol'),[[1,100]]);
+  assert.deepEqual(capacity(fallback,'Gardu Portal'),[[1,250]]);
+  assert.deepEqual(capacity(combined,'Gardu Cantol'),[[1,50],[1,100]]);
+  assert(combined.issues.every(issue=>issue.code!=='V-09'&&issue.code!=='V-14'));
+  const clear=work('GARDU-CAMPUR-JELAS'),ambiguous=work('GARDU-CAMPUR-RAGU');
+  assert.deepEqual([capacity(clear,'Gardu Cantol'),capacity(clear,'Gardu Portal')],[[[1,100]],[[1,250]]]);
+  assert.equal(capacity(ambiguous,'Gardu Cantol'),undefined);
+  assert.equal(capacity(ambiguous,'Gardu Portal'),undefined);
+  const issue=ambiguous.issues.find(item=>item.code==='V-18')!;
+  assert.equal(issueGroup(issue),'assets');
+  const guidance=correctionGuidance(ambiguous,issue,'paket',sheet.mapping);
+  assert(guidance.details.some(item=>item.label.includes('Pekerjaan!S6')&&item.value==='2 unit'));
+  assert.match(guidance.instruction,/tab Aktiva/);
+  assert(work('TRAFO-SAJA').issues.some(issue=>issue.code==='V-18'));
+
+  const restore=db.prepare('UPDATE records SET data=? WHERE id=?');
+  for(const [record,confirmed] of [[primary,true],[combined,false]] as const){
+    const saved=getWork(record.id)!;
+    delete saved.garduImport;
+    saved.assetsConfirmed=confirmed;
+    saved.assets.find(asset=>asset.type==='Gardu Cantol')!.transformers=confirmed?[{capacity:50,quantity:1}]:undefined;
+    restore.run(JSON.stringify(saved),saved.id);
+  }
+  recoverCiriGardu();
+  const preserved=getWork(primary.id)!,recovered=getWork(combined.id)!;
+  assert(preserved.assetsConfirmed&&preserved.garduImport?.issue);
+  assert.deepEqual(preserved.assets.find(asset=>asset.type==='Gardu Cantol')!.transformers,[{capacity:50,quantity:1}]);
+  assert.deepEqual(recovered.assets.find(asset=>asset.type==='Gardu Cantol')!.transformers,[{quantity:1,capacity:50},{quantity:1,capacity:100}]);
+  recoverCiriGardu();
+  assert.deepEqual(getWork(primary.id),preserved);
+  assert.deepEqual(getWork(combined.id),recovered);
 });
 
 test('CIRI FIX requires an explicit absence declaration and can publish both letters without invented quantities',async()=>{
   const work=records().find(w=>w.raw.wo==='WO-KOSONG')!;
   const before=await(await request(`/records/${work.id}`,'PATCH',{revision:work.revision,assetsConfirmed:true})).json() as WorkView;
   assert(before.issues.some(issue=>issue.field==='assetVolume'));
-  const after=await(await request(`/records/${work.id}`,'PATCH',{revision:before.revision,noInstalledAssets:true})).json() as WorkView;
+  const after=await(await request(`/records/${work.id}`,'PATCH',{revision:before.revision,noInstalledAssets:true,supplement:{makerName:'PEMBUAT UJI',party1Name:'PIHAK PERTAMA UJI',party2Name:'PIHAK KEDUA UJI'}})).json() as WorkView;
   assert.equal(after.noInstalledAssets,true);
   assert.equal(after.assetsConfirmed,true);
   assert.equal(after.status,'ready');
@@ -259,6 +326,13 @@ test('startup updates built-in layouts and cleans existing imported titles while
   previous.layout!.sourceHash='a'.repeat(64);
   previous.layout!.rows.flatMap(r=>r.cells).find(c=>c.id==='A30')!.text=' PELAKSANA (VENDOR)';
   db.prepare('UPDATE template_library SET data=? WHERE id=?').run(JSON.stringify(previous),previous.id!);
+  const legacy={...structuredClone(template),id:'cirebon-layout-migration',title:'BA Pemasukan Uji',version:1,approvedAt:'2026-01-01T00:00:00Z'};
+  const oldLayout=legacy.layout!;
+  oldLayout.format='excel';
+  oldLayout.rows[13].cells=[{...oldLayout.rows[13].cells[0],width:1,text:'dari {{perusahaan}} {{unit_induk}}, {{up3}} - ULP {{ulp}},'}];
+  oldLayout.rows[14].cells=[];
+  oldLayout.rows[16].cells[0].text='Redaksi pekerjaan telah disesuaikan';
+  saveTemplate(legacy);
   work.supplement.party1Name=work.supplement.party1Title;
   work.supplement.party2Name='NAMA YANG SUDAH DIPERBAIKI';
   work.supplementSources!.party2Name={value:work.supplement.party2Title,kind:'excel',label:'Excel: Q4'};
@@ -267,6 +341,13 @@ test('startup updates built-in layouts and cleans existing imported titles while
   const updated=getTemplateById(CIRI_TEMPLATE_IDS.pt)!;
   assert.equal(updated.version,template.version+1);
   assert.deepEqual(updated.layout,template.layout);
+  const updatedUpload=getTemplateById(legacy.id)!;
+  assert(updatedUpload.version>legacy.version);
+  assert.deepEqual(updatedUpload.layout!.rows.slice(13,15),template.layout!.rows.slice(13,15));
+  assert.equal(updatedUpload.layout!.rows[16].cells[0].text,'Redaksi pekerjaan telah disesuaikan');
+  assert.equal(updatedUpload.title,legacy.title);
+  execFileSync(process.execPath,['--input-type=module','-e',"const {db}=await import('./server/store.ts'); db.close();"]);
+  assert.deepEqual(getTemplateById(legacy.id),updatedUpload);
   const migrated=records().find(record=>record.id===work.id)!;
   assert.equal(migrated.revision,work.revision+1);
   assert.equal(migrated.supplement.party1Name,'');
@@ -354,4 +435,65 @@ test('template drafts reopen with their saved name and printed heading, and only
   await request(stalePath,'DELETE',{expectedHash:stale.hash,confirmed:true});
   await request(stalePath,'GET',undefined,404);
   assert.equal((await(await request(path)).json() as Template).title,title);
+});
+
+test('CIRI FIX, REAL and other template variants share Excel dates and manual names',async()=>{
+  if(!cookie){
+    const setup=await request('/auth/setup','POST',{name:'Operator REAL UJI',email:'real@test.invalid',password:'temporary-test-password'});
+    cookie=setup.headers.get('set-cookie')!.split(';')[0];
+  }
+  const book=XLSX.read(workbook(),{type:'buffer'});
+  book.Props={Title:'Uji template REAL'};
+  const bytes=XLSX.write(book,{type:'buffer',bookType:'xlsx'}) as Buffer;
+  const sheet=inspectBook(bytes).sheets.find(s=>s.name==='WO UJI')!;
+  const user={id:'real-test',name:'UJI',email:'real@test.invalid',roles:['operator'] as const,units:['*']};
+  const imported=commitImport({...user,roles:[...user.roles]},bytes,'REAL UJI.xlsx',sheet.name,sheet.mapping,sheet.headerRow);
+  const [first,second]=records().filter(w=>w.batchId===imported.id);
+  const {id:profileId,version,...profile}=snapshot(first,'paket').profile!;
+  await request('/profiles/'+profileId,'PUT',{...profile,office:'KANTOR UJI',code:'CIKO',confirmed:true,unitsConfirmed:true,validFrom:'2026-03-01',validUntil:'2026-12-31',officials:[],expectedVersion:version});
+  const pt={...getTemplateById(CIRI_TEMPLATE_IDS.pt)!,id:'real-test-pt',title:'BERITA ACARA PEMASUKAN TEGANGAN (REAL)'};
+  const stop={...getTemplateById(CIRI_TEMPLATE_IDS.stop)!,id:'real-test-stop',title:'BERITA ACARA SERAH TERIMA OPERASI PENGUSAHAAN (REAL)'};
+  const genericStop=saveTemplate({...templates().find(t=>t.kind==='stop')!,id:'generic-test-stop',active:true});
+  for(const template of [pt,stop])db.prepare('INSERT INTO template_library VALUES(?,?,?)').run(template.id,template.kind,JSON.stringify(template));
+  const ids=[first.id,second.id];
+  const revisions=()=>Object.fromEntries(ids.map(id=>[id,getWork(id)!.revision]));
+  const view=async(id:string)=>((await(await request('/workspace')).json()).records as WorkView[]).find(w=>w.id===id)!;
+  const select=async(selection:{pt:string;stop:string})=>request('/records/templates','POST',{ids,mode:'paket',selection,revisions:revisions()});
+  await select({pt:pt.id,stop:genericStop.id});
+  const mixed=await view(first.id);
+  assert(!mixed.issues.some(i=>i.code==='V-12'));
+  assert.equal(mixed.supplement.dateSTOP,'2026-02-01');
+  await select({pt:pt.id,stop:stop.id});
+  const initial=await view(first.id);
+  assert.deepEqual([initial.supplement.datePT,initial.supplement.dateSTOP],['2026-02-01','2026-02-01']);
+  for(const field of ['makerName','party1Name','party2Name'])assert(initial.issues.some(i=>i.code==='V-04'&&i.field===field));
+  assert(!initial.issues.some(i=>i.code==='V-12'));
+  await request('/records/'+first.id,'PATCH',{revision:initial.revision,supplement:{datePT:'2026-05-01'}},400);
+  await request('/records/'+first.id,'PATCH',{revision:initial.revision,corrections:{startDate:'2026-05-01'},reason:'Tanggal impor uji'},400);
+  await request('/records/'+first.id,'PATCH',{revision:initial.revision,supplement:{makerName:first.supplement.makerName}});
+  const shared={ids,mode:'paket',revisions:revisions(),supplement:{party1Name:'NAMA PERTAMA UJI',party2Name:'NAMA KEDUA UJI'},fillEmptyOnly:true,fromProfiles:true};
+  const plan=await(await request('/records/shared-data','POST',shared)).json();
+  assert.equal(plan.count,2);
+  assert.equal(plan.fieldCount,4);
+  await request('/records/shared-data','POST',{...shared,apply:true,planHash:plan.planHash});
+  const saved=await view(first.id);
+  assert.deepEqual([saved.supplement.makerName,saved.supplement.party1Name,saved.supplement.party2Name],[first.supplement.makerName,'NAMA PERTAMA UJI','NAMA KEDUA UJI']);
+  assert(!saved.issues.some(i=>i.code==='V-12'||i.code==='V-04'&&i.field.endsWith('Name')));
+  assert.equal((await view(second.id)).supplement.dateSTOP,'2026-02-02');
+  for(const [kind,name] of [['pt',first.supplement.makerName],['stop','NAMA PERTAMA UJI']]){
+    const pdf=await request(`/records/${first.id}/preview?kind=${kind}`);
+    const content=(await pdfItems(await pdf.arrayBuffer())).map(item=>item.text).join(' ');
+    assert(content.includes(name));
+    assert.match(content,/Februari/i);
+  }
+  saveTemplate({...pt,title:'BERITA ACARA HASIL EDIT UJI'});
+  assert.equal((await view(first.id)).supplement.datePT,'2026-02-01');
+  const latestProfile=snapshot(first,'paket').profile!;
+  await request('/profiles/'+profileId,'PUT',{...profile,office:'KANTOR UJI',code:'CIKO',confirmed:true,unitsConfirmed:true,validFrom:'',validUntil:'',officials:[],expectedVersion:latestProfile.version});
+  assert(!(await view(first.id)).issues.some(i=>i.code==='V-12'));
+  await select({pt:pt.id,stop:genericStop.id});
+  const switched=await view(first.id);
+  assert(!switched.issues.some(i=>i.code==='V-12'));
+  assert.equal(switched.supplement.party2Name,'NAMA KEDUA UJI');
+  assert.equal(switched.supplement.dateSTOP,'2026-02-01');
 });

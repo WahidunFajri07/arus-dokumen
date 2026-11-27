@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
 import type {WorkView} from '../shared/domain.ts';
+import {romanMonth} from '../shared/domain.ts';
 import {legacyWorkWorkbook} from './fixtures/workbooks.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-api-'));
 process.env.ARUS_DATA_DIR=scratch;
@@ -67,7 +68,8 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   const works=ws.records.filter((r:WorkView)=>r.raw.ulp==='CIREBON KOTA'&&Number(r.raw.jtr)>0&&r.raw.jtm===0&&[r.raw.trafo50,r.raw.trafo100,r.raw.trafo160,r.raw.trafo250].every(v=>v===0)&&r.raw.energization==='SELESAI DAN NYALA'&&!r.issues.some(i=>i.code==='V-05')).slice(0,3) as WorkView[];
   assert.equal(works.length,3);
   for(const [index,work] of works.entries()) {
-    const supplement={...work.supplement,datePT:'2026-10-01',dateSTOP:'2026-10-02',numberPT:`00${index+1}.BA.PT/ULP-CIKO-UJI/X/2026`,numberSTOP:`00${index+1}.BA.STOP/ULP-CIKO-UJI/X/2026`,makerName:people[0].name,makerTitle:people[0].title,party1Name:people[1].name,party1Title:people[1].title,party2Name:people[2].name,party2Title:people[2].title,spkFull:'SPK-LENGKAP-UJI/2026'};
+    const month=romanMonth(work.supplement.datePT);
+    const supplement={...work.supplement,numberPT:`00${index+1}.BA.PT/ULP-CIKO-UJI/${month}/2026`,numberSTOP:`00${index+1}.BA.STOP/ULP-CIKO-UJI/${month}/2026`,makerName:people[0].name,makerTitle:people[0].title,party1Name:people[1].name,party1Title:people[1].title,party2Name:people[2].name,party2Title:people[2].title,spkFull:'SPK-LENGKAP-UJI/2026'};
     const assets=work.assets.map(a=>({...a,state:a.type==='SUTR'?'present':'na',quantity:a.type==='SUTR'?Number(work.raw.jtr):null}));
     const updated=await ok('/records/'+work.id,'PATCH',{revision:work.revision,supplement,assets,assetsConfirmed:true});
     assert.equal(updated.status,'ready',JSON.stringify(updated.issues));
@@ -128,12 +130,12 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   assert.equal((await request('/jobs','POST',{ids:[original.id],mode:'paket'})).res.status,400);
   assert.equal((await request('/records/'+original.id,'PATCH',{revision:changed.revision,corrections:{vendor:'VENDOR BARU UJI'},reason:'Dasar koreksi vendor telah diperiksa.'})).res.status,200);
   const corrected=(await ok('/workspace')).records.find((w:WorkView)=>w.id===original.id);assert.notEqual(corrected.raw.vendor,corrected.sourceRaw.vendor);
-  const invalid=await request('/profiles/'+id,'PUT',{...profile,office:'Kantor UJI',code:'CIKO',confirmed:true,unitsConfirmed:true,validFrom:'2026-02-30',validUntil:'2026-12-31'});assert.equal(invalid.res.status,400);
+  const invalid=await request('/profiles/'+id,'PUT',{...profile,office:'',code:'CIKO',confirmed:true,unitsConfirmed:true});assert.equal(invalid.res.status,400);
   const numbering={pt:'{seq}.BA.PT/ULP-{code}/{month}/{year}',stop:'{seq}.BA.STOP/ULP-{code}/{month}/{year}',width:3,confirmed:true};
   await ok('/admin/numbering','PUT',numbering);
   const planInput={ids:works.slice(1).map(w=>w.id),mode:'paket',startPT:10,startSTOP:10,apply:false};
   const plan=await ok('/records/number-plan','POST',planInput);
-  assert.match(plan.items[0].numberPT,/010\.BA.PT\/ULP-CIKO-UJI\/X\/2026/);
+  assert.equal(plan.items[0].numberPT,`010.BA.PT/ULP-CIKO-UJI/${romanMonth(works[1].supplement.datePT)}/2026`);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM reservations').get() as any).n,6);
   await ok('/admin/numbering','PUT',{...numbering,width:4});
   assert.equal((await request('/records/number-plan','POST',{...planInput,apply:true,planHash:plan.hash})).res.status,409);

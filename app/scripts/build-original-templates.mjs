@@ -34,13 +34,11 @@ function make(kind){
  full(start+8,'Pada hari ini, {{tanggal_terbilang}}, bertempat '+(kind==='pt'?'di':''));
  full(start+9,(kind==='stop'?'di ':'')+(ciri?'':'{{kantor}} ')+'{{perusahaan}} {{unit_induk}}, {{up3}}'+(ciri?'.':' - ULP {{ulp}}.'));
  if(kind==='pt'){
-  rows[13].cells=[];set('A14','{{jabatan_pengoperasian}}',{endCol:4});set('E14',':',{endCol:5});set('F14','Pada {{perusahaan}} {{unit_induk}}');
-  rows[14].cells=[];set('F15','{{up3}} - ULP {{ulp}}.');
+  rows[13].cells=[];set('A14',ciri?'{{jabatan_pembuat}}':'{{jabatan_pengoperasian}}',{endCol:4});set('E14',':',{endCol:5});set('F14','Pada {{perusahaan}} {{unit_induk}}');
+  rows[14].cells=[];set('F15','{{up3}} - ULP {{ulp}}'+(ciri?'':'.'));
   if(ciri){
-   full(12,'Kami yang bertanda tangan di bawah ini,');
-   full(14,'dari {{perusahaan}} {{unit_induk}}, {{up3}} - ULP {{ulp}},');
-   rows[14].cells=[];
-   full(17,'telah melakukan Pengoperasian Jaringan Aset Distribusi');
+   full(12,'Kami yang bertanda tangan di bawah ini :');
+   full(17,'Telah melakukan Pengoperasian Jaringan Aset Distribusi');
   }
   full(18,'diwilayah {{perusahaan}} {{unit_induk}}, {{up3}} - ULP {{ulp}}');
   for(const [r,key] of [[22,'sutm'],[23,'sutr'],[24,'pmcb'],[26,'gardu_cantol'],[27,'gardu_portal'],[28,'gardu_tembok'],[29,'box_app_3_fasa']]){

@@ -4,8 +4,8 @@ export type IssueGroup='setup'|'surat'|'assets'|'source';
 export function issueGroup(issue:Issue):IssueGroup {
   if(issue.code==='V-12'||issue.field==='units'||issue.field.startsWith('template:'))return 'setup';
   if(issue.code==='V-10'||(issue.code==='V-09'&&!SOURCE_FIELDS.some(([field])=>field===issue.field)))return 'assets';
-  if(issue.field==='assets'||issue.field==='assetVolume'||issue.field==='jtm'||issue.field==='gardu'||issue.field==='assetCoverage'||issue.field==='networkVolume'||issue.field==='transformers'||['SUTM','SUTR','SKTM','SLTM INDOOR','Gardu Cantol','Gardu Portal','Gardu Tembok','PMCB','LBS','TP','CB','VT metering','BOX APP 3 FASA'].includes(issue.field))return 'assets';
-  if(['datePT','dateSTOP','numberPT','numberSTOP','makerName','makerTitle','supervisorTitle','party1Name','party1Title','party2Name','party2Title','spkFull','attachmentReference','documentDates'].includes(issue.field))return 'surat';
+  if(issue.field==='assets'||issue.field==='assetVolume'||issue.field==='jtm'||issue.field==='gardu'||issue.field==='garduAllocation'||issue.field==='assetCoverage'||issue.field==='networkVolume'||issue.field==='transformers'||['SUTM','SUTR','SKTM','SLTM INDOOR','Gardu Cantol','Gardu Portal','Gardu Tembok','PMCB','LBS','TP','CB','VT metering','BOX APP 3 FASA'].includes(issue.field))return 'assets';
+  if(['startDate','datePT','dateSTOP','numberPT','numberSTOP','makerName','makerTitle','supervisorTitle','party1Name','party1Title','party2Name','party2Title','spkFull','attachmentReference'].includes(issue.field))return 'surat';
   return 'source';
 }
 export function openIssues(work:WorkView) {return work.issues.filter(i=>!i.resolved&&i.severity!=='info');}
@@ -31,7 +31,7 @@ export function nextTask(work:WorkView) {
   if(groups.has('surat'))return {label:'Lengkapi data surat',tab:'surat'};
   if(groups.has('assets'))return {label:'Periksa rincian aktiva',tab:'assets'};
   if(groups.has('source'))return {label:'Selesaikan catatan data',tab:'issues'};
-  if(groups.has('setup'))return {label:'Atur profil / pejabat',tab:'issues'};
+  if(groups.has('setup'))return {label:'Atur profil / template',tab:'issues'};
   if(work.status==='submitted')return {label:'Menunggu persetujuan',tab:'surat'};
   if(work.status==='approved')return {label:'Siap dibuat PDF',tab:'surat'};
   return {label:'Siap diperiksa',tab:'surat'};

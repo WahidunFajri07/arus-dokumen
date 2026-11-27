@@ -15,10 +15,6 @@ const signerFields = [
   ['makerName','makerTitle'], ['party1Name','party1Title'], ['party2Name','party2Title'],
 ] as const;
 
-export function isCiriSignerName(field:keyof Supplement) {
-  return signerFields.some(([name])=>name===field);
-}
-
 export function ciriSignerTitles(ulp:unknown) {
   return {makerTitle:'TL Teknik',party1Title:`Manajer ULP ${text(ulp)}`,party2Title:'Asman Jaringan UP3 Cirebon'};
 }

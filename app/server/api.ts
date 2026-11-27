@@ -25,6 +25,7 @@ import {installCatalogueRoutes} from './catalogue-routes.ts';
 import {publicTemplate} from './template-catalogue.ts';
 import {usedSequences,scopeFor,sequenceFor,formatNumber} from './sequences.ts';
 import {allowsNoInstalledAssets,ciriDateAndNumber,usesCiriSource} from '../shared/ciri-fix.ts';
+import {isLetterDate,letterDate,letterSupplement,markManualNames} from '../shared/letter-data.ts';
 import {assetConfirmationProblems,hasAssetEvidence} from '../shared/asset-scope.ts';
 import {workSampleName,workSampleWorkbook} from './work-sample.ts';
 
@@ -106,11 +107,19 @@ function accessibleWork(req:Request,recordId:string) {
   if(!work||!canAccess(req.user,work.raw.ulp)) throw fail(404,'Pekerjaan tidak ditemukan.');
   return work;
 }
+function profileIdentity(profile:Profile & {validFrom?:unknown;validUntil?:unknown;officials?:unknown}):Profile {
+  const {validFrom,validUntil,officials,...identity}=profile;
+  return identity;
+}
 function recordView(work:Work,all:Work[],mode:Mode) {
-  const profile=profileFor(work);
-  const issues=validate(work,{profile,templates:templatesFor(work),duplicate:all.filter(w=>w.raw.wo===work.raw.wo).length>1,mode});
-  const effective={...work,approval:work.approval?.hash===approvalHash(work,mode)&&work.approval?.mode===mode?work.approval:null};
-  return {...effective,profile,requiredSupplementFields:requiredLetterFields(templatesFor(work),mode),issues,status:workStatus(effective,issues)};
+  const profile=profileFor(work),selected=templatesFor(work);
+  const issues=validate(work,{profile,templates:selected,duplicate:all.filter(w=>w.raw.wo===work.raw.wo).length>1,mode});
+  const supplement=letterSupplement(work);
+  const date=letterDate(work);
+  const dateSource=date.source??{value:'',kind:'unavailable' as const,label:'Periksa pemetaan tanggal di Excel'};
+  const supplementSources={...work.supplementSources,datePT:dateSource,dateSTOP:dateSource};
+  const effective={...work,supplement,supplementSources,letterDateSources:date.source?[date.source]:date.sources,approval:work.approval?.mode===mode&&work.approval.hash===approvalHash(work,mode)?work.approval:null};
+  return {...effective,profile:profile&&profileIdentity(profile),requiredSupplementFields:requiredLetterFields(selected,mode),issues,status:workStatus(effective,issues)};
 }
 function noActiveJob(work:Work) {
   for(const row of db.prepare("SELECT data FROM jobs WHERE status IN ('queued','running')").all() as any[]) {
@@ -124,7 +133,7 @@ app.get('/api/workspace',wrap((req,res)=> {
   const visibleJobs=jobs.map(job=>({...job,canDelete:canDeleteHistory(req.user,job),legacyHidden:hidden.has(job.id)}))
     .filter(job=>job.canDelete||!job.legacyHidden);
   const batches=(db.prepare('SELECT * FROM batches ORDER BY created DESC').all() as any[]).filter(b=>all.some(r=>r.batchId===b.id));
-  res.json({sampleAvailable:sampleAvailable(),records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:visibleJobs.reduce((sum,j)=>sum+j.completed,0)},jobs:visibleJobs.map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
+  res.json({sampleAvailable:sampleAvailable(),records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)).map(profileIdentity),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:visibleJobs.reduce((sum,j)=>sum+j.completed,0)},jobs:visibleJobs.map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
 }));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
 const deleteTargetSchema=z.discriminatedUnion('type',[
@@ -197,10 +206,12 @@ app.post('/api/imports/sample',requireRole('operator'),wrap((req,res)=> {
   res.json(imported);
 }));
 const supplementSchema=z.object(Object.fromEntries(['datePT','dateSTOP','numberPT','numberSTOP','spkFull','supervisorTitle','makerName','makerTitle','party1Name','party1Title','party2Name','party2Title','attachmentReference','correctionReason'].map(k=>[k,z.string().max(800)])) as Record<string,z.ZodString>).strict();
-function checkCiriFields(work:Work, supplement:Record<string,string|undefined> = {}) {
+function checkSourceLetterFields(work:Work, supplement:Record<string,string|undefined> = {}) {
+  const date=letterDate(work).value;
+  if(Object.entries(supplement).some(([field,value])=>isLetterDate(field)&&value!==undefined&&value!==date))throw fail(400,'Tanggal BA mengikuti kolom tanggal pada file Excel.');
   for(const kind of kinds('paket'))if(usesCiriSource(work,kind)){
-    const fields=ciriDateAndNumber(work,kind);
-    if(Object.entries(fields).some(([field,value])=>supplement[field]!==undefined&&supplement[field]!==value))throw fail(400,'Tanggal dan nomor BA CIRI FIX mengikuti baris sumber Excel.');
+    const field=kind==='pt'?'numberPT':'numberSTOP',fields=ciriDateAndNumber(work,kind);
+    if(supplement[field]!==undefined&&supplement[field]!==fields[field])throw fail(400,'Nomor BA CIRI FIX mengikuti baris sumber Excel.');
   }
 }
 const assetSchema=z.object({type:z.string().trim().min(1).max(60),state:z.enum(['unknown','present','na']),quantity:z.number().finite().nullable(),unit:z.string().max(20),detail:z.string().max(300),transformers:z.array(z.object({quantity:z.number().finite(),capacity:z.number().finite()})).max(10).optional()}).strict();
@@ -209,10 +220,18 @@ app.post('/api/records/shared-data',requireRole('operator'),wrap((req,res)=>{
   res.json(transaction(()=>{
     const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId));
     for(const w of works){noActiveJob(w);if(input.revisions[w.id]!==w.revision)throw fail(409,'Data berubah. Muat ulang sebelum memeriksa isian bersama.');}
-    const plan=sharedDataPlan(req.user.id,works,profiles().filter(p=>works.some(w=>w.raw.ulp===p.ulp)),{mode:input.mode,supplement:input.supplement,fillEmptyOnly:input.fillEmptyOnly,fromProfiles:input.fromProfiles});
+    const plan=sharedDataPlan(req.user.id,works,{mode:input.mode,supplement:input.supplement,fillEmptyOnly:input.fillEmptyOnly});
     if(input.apply){
       if(input.planHash!==plan.planHash)throw fail(409,'Data atau master berubah. Periksa kembali pratinjau isian bersama.');
-      for(const change of plan.changes){const w=works.find(w=>w.id===change.id)!;for(const f of change.fields)applySupplement(w,{[f.field]:f.after},f.origin);w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);}
+      for(const change of plan.changes){
+        const w=works.find(w=>w.id===change.id)!;
+        for(const f of change.fields){
+          const patch={[f.field]:f.after};
+          markManualNames(w,patch);
+          applySupplement(w,patch);
+        }
+        w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);
+      }
       audit(req.user.id,'records.shared',input.ids.join(','),{count:plan.count,changes:plan.changes,mode:input.mode});
     }
     return {...plan,applied:input.apply};
@@ -223,16 +242,18 @@ app.patch('/api/records/:id',requireRole('operator'),wrap((req,res)=> {
   const mode=modeSchema.parse(req.query.mode??'paket'),hadNoAssets=!!work.noInstalledAssets;
   const input=z.object({revision:z.number().int(),supplement:supplementSchema.partial().optional(),supplementReason:z.string().max(1000).optional(),assets:z.array(assetSchema).min(1).max(30).optional(),assetsConfirmed:z.boolean().optional(),noInstalledAssets:z.boolean().optional(),corrections:z.record(z.union([z.string().max(1500),z.number().finite(),z.null()])).optional(),reason:z.string().max(1000).optional()}).strict().parse(req.body);
   if(input.revision!==work.revision) throw fail(409,'Data berubah di sesi lain. Muat ulang sebelum menyimpan.');
-  checkCiriFields(work,input.supplement);
+  checkSourceLetterFields(work,input.supplement);
   if(input.assets&&new Set(input.assets.map(a=>a.type)).size!==input.assets.length)throw fail(400,'Jenis aktiva tidak boleh berulang.');
   if(input.corrections) {
     if(!input.reason||input.reason.trim().length<10)throw fail(400,'Koreksi sumber memerlukan alasan minimal 10 karakter.');
     for(const key of Object.keys(input.corrections))if(!SOURCE_FIELDS.some(([f])=>f===key))throw fail(400,'Field koreksi tidak dikenal.');
-    if(kinds('paket').some(kind=>usesCiriSource(work,kind))&&['sequence','ulp','startDate'].some(field=>Object.hasOwn(input.corrections!,field)))throw fail(400,'NO, ULP, dan tanggal CIRI FIX mengikuti baris sumber Excel.');
+    if(kinds('paket').some(kind=>usesCiriSource(work,kind))&&['sequence','ulp'].some(field=>Object.hasOwn(input.corrections!,field)))throw fail(400,'NO dan ULP CIRI FIX mengikuti baris sumber Excel.');
+    if(Object.hasOwn(input.corrections,'startDate')||Object.hasOwn(input.corrections,'endDate'))throw fail(400,'Tanggal BA mengikuti kolom tanggal pada file Excel.');
     const raw={...work.raw,...input.corrections} as RawWork;
     if(!canAccess(req.user,raw.ulp))throw fail(403,'ULP koreksi di luar akses.');
     work.sourceRaw??=structuredClone(work.raw);work.raw=raw;
   }
+  if(input.supplement)markManualNames(work,input.supplement);
   const supplementChanges=input.supplement?applySupplement(work,input.supplement):[];
   if(input.assets)work.assets=input.assets;
   if(input.assetsConfirmed!==undefined)work.assetsConfirmed=input.assetsConfirmed;
@@ -255,13 +276,13 @@ app.post('/api/records/bulk',requireRole('operator'),wrap((req,res)=> {
     for(const w of works){
       noActiveJob(w);
       if(input.revisions[w.id]!==w.revision)throw fail(409,'Salah satu record telah berubah. Muat ulang.');
-      checkCiriFields(w,input.supplement);
+      checkSourceLetterFields(w,input.supplement);
       if(input.assetsConfirmed){
         const problem=assetConfirmationProblems(w,allowsNoInstalledAssets(w,input.mode))[0];
         if(problem)throw fail(400,`WO ${w.raw.wo} · baris ${w.sourceRow}. ${problem.message}`);
       }
     }
-    for(const w of works){applySupplement(w,input.supplement);if(input.assetsConfirmed)w.assetsConfirmed=true;w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);}
+    for(const w of works){markManualNames(w,input.supplement);applySupplement(w,input.supplement);if(input.assetsConfirmed)w.assetsConfirmed=true;w.revision++;w.approval=null;w.submitted=false;w.reviews={};saveWork(w);}
     audit(req.user.id,'records.bulk',input.ids.join(','),{count:works.length,fields:Object.keys(input.supplement),assetsConfirmed:input.assetsConfirmed??false});
     return works.length;
   });
@@ -305,7 +326,7 @@ app.post('/api/records/:id/return',requireRole('reviewer'),wrap((req,res)=> {
 }));
 app.get('/api/records/:id/preview',wrap(async(req,res)=> {
   const work=accessibleWork(req,String(req.params.id));const kind=z.enum(['pt','stop']).parse(req.query.kind??'pt');
-  const p=profileFor(work)||{id:'unknown',ulp:String(work.raw.ulp),company:'PT. PLN (PERSERO)',division:'[unit belum diisi]',up3:'[UP3 belum diisi]',office:'',city:'',code:'',organizationKey:'',version:0,confirmed:false,unitsConfirmed:false,validFrom:'',validUntil:''};
+  const p=profileFor(work)||{id:'unknown',ulp:String(work.raw.ulp),company:'PT. PLN (PERSERO)',division:'[unit belum diisi]',up3:'[UP3 belum diisi]',office:'',city:'',code:'',organizationKey:'',version:0,confirmed:false,unitsConfirmed:false};
   const bytes=await renderPDF({...snapshot(work,'paket'),profile:p} as DocumentSnapshot,kind,false);
   res.type('pdf').set('Cache-Control','no-store').send(bytes);
 }));
@@ -315,19 +336,18 @@ app.get('/api/reports/validation',wrap((req,res)=> {
   for(const work of all)for(const issue of recordView(work,all,mode).issues)lines.push([work.id,work.sourceSheet,String(work.sourceRow),String(work.raw.ulp),String(work.raw.wo),issue.code,issue.severity,issue.field,issue.message,String(issue.resolved),issue.decision?.reason??'']);
   res.type('csv').attachment('laporan-validasi.csv').send('\ufeff'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n'));
 }));
-const profileSchema=z.object({pendingTemplateSource:z.object({id:z.string().min(1).max(100),version:z.number().int()}).strict().optional(),expectedVersion:z.number().int().optional(),ulp:z.string().min(2).max(100),company:z.string().trim().min(2).max(120),division:z.string().trim().min(2).max(120),up3:z.string().trim().min(2).max(120),office:z.string().max(180),city:z.string().max(80),code:z.string().max(20),organizationKey:z.string().min(2).max(100),confirmed:z.boolean(),unitsConfirmed:z.boolean(),validFrom:z.string().max(10),validUntil:z.string().max(10),officials:z.array(z.object({name:z.string().trim().min(2).max(100),title:z.string().trim().min(2).max(150),role:z.enum(['maker','party1','party2']),validFrom:z.string(),validUntil:z.string()})).max(100).optional()}).strict();
+const profileSchema=z.object({pendingTemplateSource:z.object({id:z.string().min(1).max(100),version:z.number().int()}).strict().optional(),expectedVersion:z.number().int().optional(),ulp:z.string().min(2).max(100),company:z.string().trim().min(2).max(120),division:z.string().trim().min(2).max(120),up3:z.string().trim().min(2).max(120),office:z.string().max(180),city:z.string().max(80),code:z.string().max(20),organizationKey:z.string().min(2).max(100),confirmed:z.boolean(),unitsConfirmed:z.boolean(),validFrom:z.unknown().optional(),validUntil:z.unknown().optional(),officials:z.unknown().optional()}).strict();
 function invalidateMaster(ulp?:string) {for(const w of records())if(!ulp||w.raw.ulp===ulp){noActiveJob(w);w.approval=null;w.submitted=false;w.reviews={};w.revision++;saveWork(w);}}
 app.put('/api/profiles/:id',requireRole('admin'),wrap((req,res)=> {
   const p=profiles().find(p=>p.id===String(req.params.id));if(!p||!canAccess(req.user,p.ulp))throw fail(404,'Profil tidak ditemukan.');
-  const {expectedVersion,pendingTemplateSource,...input}=profileSchema.parse(req.body);
+  const {expectedVersion,pendingTemplateSource,validFrom,validUntil,officials,...input}=profileSchema.parse(req.body);
   if(pendingTemplateSource){const source=getTemplateById(pendingTemplateSource.id);if(!source||!source.active||source.deleted||source.version!==pendingTemplateSource.version)throw fail(409,'Template sumber usulan profil berubah atau tidak aktif. Muat ulang usulan sebelum menyimpan.');}
   if(expectedVersion!==undefined&&expectedVersion!==p.version)throw fail(409,'Profil berubah. Buka ulang profil sebelum menyimpan.');
   if(input.ulp!==p.ulp)throw fail(400,'ULP profil tidak dapat diubah.');
-  if(input.confirmed&&(!allowed(req.user,'reviewer')||!input.office.trim()||!input.code.trim()||!input.city.trim()||!validDate(input.validFrom)||!validDate(input.validUntil)||input.validFrom>input.validUntil))throw fail(400,'Pengesahan memerlukan peran Pemeriksa, kantor, kota, kode ULP, dan periode berlaku lengkap.');
-  if(input.officials?.some(o=>!validDate(o.validFrom)||!validDate(o.validUntil)||o.validFrom>o.validUntil))throw fail(400,'Periode penugasan pejabat tidak valid.');
+  if(input.confirmed&&(!allowed(req.user,'reviewer')||!input.office.trim()||!input.code.trim()||!input.city.trim()))throw fail(400,'Pengesahan identitas memerlukan peran Pemeriksa, kantor, kota, dan kode ULP.');
   const next:Profile={...p,...input,version:p.version+1};
   transaction(()=>{invalidateMaster(p.ulp);db.prepare('UPDATE profiles SET data=? WHERE id=?').run(JSON.stringify(next),p.id);audit(req.user.id,'profile.versioned',p.id,{before:p,after:next,sourceTemplate:pendingTemplateSource});});
-  res.json(next);
+  res.json(profileIdentity(next));
 }));
 app.put('/api/templates/:kind',requireRole('admin'),requireRole('reviewer'),wrap((req,res)=> {
   const kind=z.enum(['pt','stop']).parse(req.params.kind);
@@ -336,7 +356,7 @@ app.put('/api/templates/:kind',requireRole('admin'),requireRole('reviewer'),wrap
   if(previous.deleted)throw fail(404,'Template sudah dihapus. Tambahkan template baru melalui unggahan.');
   if(input.expectedVersion!==undefined&&input.expectedVersion!==previous.version)throw fail(409,'Template berubah. Buka kembali sebelum menyimpan.');
   const next:Template={...previous,kind,title:input.title,active:input.active,version:previous.version+1,approvedBy:req.user.id,approvedAt:now()};
-  transaction(()=>{invalidateMaster();saveTemplate(next,true);audit(req.user.id,'template.versioned',kind,{before:previous,after:next});});res.json(publicTemplate(next,req.user));
+  const saved=transaction(()=>{invalidateMaster();const saved=saveTemplate(next,true);audit(req.user.id,'template.versioned',kind,{before:previous,after:saved});return saved;});res.json(publicTemplate(saved,req.user));
 }));
 app.post('/api/jobs/history-preview',wrap((req,res)=> {
   const input=z.object({ids:z.array(z.string().uuid()).min(1).max(1000)}).strict().parse(req.body);
@@ -395,7 +415,8 @@ app.post('/api/records/number-plan',requireRole('operator'),wrap((req,res)=> {
   const policy=JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value);
   const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId)),registry=usedSequences(),used=registry.sequences,counters=new Map<string,number>(),unique=new Set<string>();
   if(input.strategy!=='excel'&&!policy.confirmed&&works.some(w=>kinds(input.mode).some(kind=>!usesCiriSource(w,kind))))throw fail(400,'Pola nomor belum disahkan di Pengaturan. Nomor lengkap juga dapat diisi manual per surat.');
-  const items=works.map(w=> {
+  const items=works.map(work=> {
+    const w={...work,supplement:letterSupplement(work)};
     noActiveJob(w);const p=profileFor(w);
     const item={id:w.id,wo:w.raw.wo,revision:w.revision,ulp:String(w.raw.ulp),numbering:{...w.numbering},attachmentReference:w.supplement.attachmentReference,numberPT:w.supplement.numberPT,numberSTOP:w.supplement.numberSTOP};
     for(const kind of kinds(input.mode)) {

@@ -24,14 +24,14 @@ export function workSampleWorkbook():Buffer {
   const main:(string|number|null)[][]=[
     ['DATA DUMMY - 10 PEKERJAAN FIKTIF'],
     ['Seluruh pekerjaan dan identitas pada contoh ini adalah simulasi.'],
-    ['DATA PEKERJAAN SIMULASI',null,null,'JTR','JTM','RINCIAN TRAFO',null,null,null,null,null,null,null,null,null,null,null,'NYALA'],
-    ['NO','ULP','NAMA PELANGGAN DARI RAB',null,null,'TRAFO 50','TRAFO 100','TRAFO 160','TRAFO 250','JENIS KR','NO WO','NO SPK (HANYA ANGKA)','PENGAWAS UP3','VENDOR','TANGGAL AWAL','TANGGAL AKHIR','PEKERJAAN',null],
+    ['DATA PEKERJAAN SIMULASI',null,null,'JTR','JTM','RINCIAN TRAFO',null,null,null,null,null,null,null,null,null,null,'NYALA'],
+    ['NO','ULP','NAMA PELANGGAN DARI RAB',null,null,'TRAFO 50','TRAFO 100','TRAFO 160','TRAFO 250','JENIS KR','NO WO','NO SPK (HANYA ANGKA)','PENGAWAS UP3','VENDOR','TANGGAL BA','PEKERJAAN',null],
     ['JUMLAH'],
   ];
   const letters:(string|number)[][]=[
     ['DATA SURAT DUMMY'],
     ['Isian berita acara untuk latihan.'],
-    ['NO WO','TANGGAL BA PEMASUKAN','NOMOR BA PEMASUKAN','TANGGAL BA STOP','NOMOR BA STOP','NOMOR SP/SPK LENGKAP','NAMA PEMBUAT','JABATAN PEMBUAT','NAMA PIHAK PERTAMA','JABATAN PIHAK PERTAMA','NAMA PIHAK KEDUA','JABATAN PIHAK KEDUA','JABATAN PENGOPERASIAN','TEMPAT BA','KOTA'],
+    ['NO WO','NOMOR BA PEMASUKAN','NOMOR BA STOP','NOMOR SP/SPK LENGKAP','JABATAN PEMBUAT','JABATAN PIHAK PERTAMA','JABATAN PIHAK KEDUA','JABATAN PENGOPERASIAN'],
   ];
   const assets:(string|number)[][]=[
     ['RINCIAN AKTIVA DUMMY'],
@@ -49,15 +49,15 @@ export function workSampleWorkbook():Buffer {
     const underground=sequence===7;
     const description=`${work} DUMMY`;
     const category=[jtr?'SUTR':'',jtm?(underground?'SKTM':'SUTM'):'',substation?'GARDU':''].filter(Boolean).join(', ');
-    main.push([sequence,unit,`PELANGGAN DUMMY ${label}`,jtr,jtm,...[50,100,160,250].map(kva=>Number(capacity===kva)),category,wo,900000+sequence,`PENGAWAS DUMMY ${label}`,`PT VENDOR DUMMY ${label}`,dateInFebruary(start),dateInFebruary(start+5),description,'SELESAI DAN NYALA']);
-    letters.push([wo,dateInFebruary(start+6),`${documentNumber}.BA.PT/DUMMY-${code}/II/2026`,dateInFebruary(start+7),`${documentNumber}.BA.STOP/DUMMY-${code}/II/2026`,`DUMMY/SPK/${documentNumber}/II/2026`,`PEMBUAT DUMMY ${code}`,'TL Teknik DUMMY',`PIHAK SATU DUMMY ${code}`,'Manajer ULP DUMMY',`PIHAK DUA DUMMY ${code}`,'Supervisor Distribusi DUMMY','Supervisor Distribusi DUMMY',`Kantor Simulasi DUMMY ${code}`,'Kota Simulasi DUMMY']);
+    main.push([sequence,unit,`PELANGGAN DUMMY ${label}`,jtr,jtm,...[50,100,160,250].map(kva=>Number(capacity===kva)),category,wo,900000+sequence,`PENGAWAS DUMMY ${label}`,`PT VENDOR DUMMY ${label}`,dateInFebruary(start),description,'SELESAI DAN NYALA']);
+    letters.push([wo,`${documentNumber}.BA.PT/DUMMY-${code}/II/2026`,`${documentNumber}.BA.STOP/DUMMY-${code}/II/2026`,`DUMMY/SPK/${documentNumber}/II/2026`,'TL Teknik DUMMY','Manajer ULP DUMMY','Supervisor Distribusi DUMMY','Supervisor Distribusi DUMMY']);
     assets.push([wo,jtr,underground?0:jtm,underground?jtm:0,0,substation||'Tidak berlaku',Number(!!substation),Number(!!substation),capacity,Number(sequence===8),'Tidak berlaku',description]);
   }
   main.push(['TOTAL']);
 
   const workbook=XLSX.utils.book_new();
   const data=XLSX.utils.aoa_to_sheet(main);
-  data['!merges']=['A1:R1','A2:R2','A3:C3','D3:D4','E3:E4','F3:I3','R3:R4'].map(XLSX.utils.decode_range);
+  data['!merges']=['A1:Q1','A2:Q2','A3:C3','D3:D4','E3:E4','F3:I3','Q3:Q4'].map(XLSX.utils.decode_range);
   XLSX.utils.book_append_sheet(workbook,data,'DATA DUMMY');
   XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet(letters),'DATA SURAT');
   XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet(assets),'AKTIVA DUMMY');

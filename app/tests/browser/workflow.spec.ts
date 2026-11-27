@@ -23,8 +23,7 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   await expect(page.getByRole('dialog',{name:'Profil ULP CIREBON KOTA',exact:true})).toBeVisible();
   await page.getByLabel('Nama kantor / tempat BA',{exact:true}).fill('KANTOR DUMMY UJI ALUR');
   await page.getByLabel('Kode ULP resmi',{exact:true}).fill('CIKO-UJI');
-  await page.getByLabel('Berlaku sejak',{exact:true}).fill('2026-01-01');await page.getByLabel('Berlaku sampai',{exact:true}).fill('2026-12-31');
-  const suggest=page.getByRole('button',{name:'Isi pejabat dari pekerjaan',exact:true});if(await suggest.isVisible())await suggest.click();
+  await expect(page.getByLabel('Berlaku sejak',{exact:true})).toHaveCount(0);await expect(page.getByLabel('Berlaku sampai',{exact:true})).toHaveCount(0);
   await page.getByRole('checkbox',{name:/Satuan sumber sudah diperiksa/}).check();await page.getByRole('checkbox',{name:/Saya mengesahkan identitas/}).check();
   await page.getByRole('button',{name:'Simpan profil',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await page.getByRole('button',{name:'Kembali ke pekerjaan',exact:true}).click();
   // Active templates are shared configuration; configure missing templates through the guided link.
@@ -39,6 +38,13 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   await expect(page.getByRole('heading',{name:'Periksa aktiva pekerjaan terpilih',exact:true})).toBeVisible();
   await page.getByRole('checkbox',{name:/Saya telah memeriksa jenis, volume/}).check();
   await page.getByRole('button',{name:'Konfirmasi aktiva 1 pekerjaan',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'Isi data yang sama sekaligus',exact:true}).click();
+  await page.getByLabel('Nama pembuat',{exact:true}).fill('PEMBUAT UJI ALUR');
+  await page.getByLabel('Nama pihak pertama',{exact:true}).fill('PIHAK PERTAMA UJI');
+  await page.getByLabel('Nama pihak kedua',{exact:true}).fill('PIHAK KEDUA UJI');
+  await page.getByRole('button',{name:'Periksa perubahan',exact:true}).click();
+  await page.getByRole('checkbox',{name:/Saya telah memeriksa perubahan/}).check();
+  await page.getByRole('button',{name:'Terapkan ke 1 pekerjaan',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
   expect((await page.request.put('/api/admin/numbering',{headers:{'X-Requested-With':'arus'},data:{pt:'{seq}.BA.PT/ULP-{code}/{month}/{year}',stop:'{seq}.BA.STOP/ULP-{code}/{month}/{year}',width:3,confirmed:true}})).status()).toBe(200);
   await page.getByRole('button',{name:'Atur nomor surat',exact:true}).click();
   await expect(page.getByLabel('Cara penomoran',{exact:true})).toHaveValue('continue');

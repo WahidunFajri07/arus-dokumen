@@ -20,17 +20,21 @@ test('matching template shows only needed letter data and relevant assets, with 
   const b=XLSX.utils.book_new();XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet([['NO WO','ULP','TANGGAL BA PT','NOMOR BA PT','NAMA PEMBUAT','JABATAN PEMBUAT','JTR','JTM','TRAFO 100'],[`FIT-UI-${token}-A`,'CIREBON KOTA','2026-11-17',`FIT-${token}-A`,'PEMBUAT FIT UI','TL Teknik',.125,0,0],[`FIT-UI-${token}-B`,'CIREBON KOTA','2026-11-17',`FIT-${token}-B`,'PEMBUAT FIT UI','TL Teknik',0,.2,1]]),'WO');
   try {
     await page.locator('input[type=file]').setInputFiles({name:filename,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:XLSX.write(b,{type:'buffer',bookType:'xlsx'})});await page.getByRole('button',{name:'Konfirmasi & impor',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.locator('.template-fit')).toContainText('0 jenis data perlu dilengkapi');
+    await expect(page.locator('.template-fit')).toContainText('1 jenis data perlu dilengkapi');
     await page.getByRole('checkbox',{name:`Pilih WO FIT-UI-${token}-A baris 2`,exact:true}).check();
-    await page.getByRole('button',{name:'Terapkan template',exact:true}).click();await expect(page.getByText('Template pilihan diterapkan.',{exact:false})).toBeVisible();
+    await expect(page.getByLabel('Template Pemasukan Tegangan',{exact:true})).toHaveValue((await activated.json()).id);
+    await expect(page.getByRole('button',{name:'Terapkan template',exact:true})).toBeDisabled();
     await page.locator('.template-fit summary').click();await page.locator('.process-template-panel').screenshot({path:'../docs/screenshots/30-kecocokan-template-data.png'});
     await page.getByRole('button',{name:`Lengkapi WO FIT-UI-${token}-A baris 2`,exact:true}).click();await page.getByRole('button',{name:'Data surat',exact:true}).click();
     await expect(page.locator('.letter-data-row')).toHaveCount(4);await expect(page.getByLabel('Jabatan yang menyatakan pengoperasian',{exact:true})).toHaveCount(0);await expect(page.getByLabel('Nama pihak pertama',{exact:true})).toHaveCount(0);
+    await page.getByLabel('Nama pembuat',{exact:true}).fill('PEMBUAT FIT UI');
     await page.getByRole('button',{name:'Aktiva',exact:true}).click();await expect(page.locator('.asset-row')).toHaveCount(1);await expect(page.getByLabel('Status SUTM',{exact:true})).toHaveCount(0);
     await page.getByLabel('Status SUTR',{exact:true}).selectOption('present');await expect(page.getByLabel('Volume SUTR',{exact:true})).toHaveValue('0.125');
     await page.getByRole('checkbox',{name:/Saya telah memeriksa daftar aktiva terpasang/}).check();await page.screenshot({path:'../docs/screenshots/31-aktiva-relevan.png',fullPage:true});
     await page.getByRole('button',{name:'Simpan perubahan',exact:true}).click();await expect(page.getByRole('button',{name:'Ajukan persetujuan',exact:true})).toBeVisible();
-    await page.keyboard.press('Escape');await page.getByRole('button',{name:`Lengkapi WO FIT-UI-${token}-B baris 3`,exact:true}).click();await expect(page.getByRole('heading',{name:`WO FIT-UI-${token}-B`,exact:true})).toBeVisible();await page.getByRole('button',{name:'Aktiva',exact:true}).click();
+    await page.keyboard.press('Escape');await page.getByRole('button',{name:`Lengkapi WO FIT-UI-${token}-B baris 3`,exact:true}).click();await expect(page.getByRole('heading',{name:`WO FIT-UI-${token}-B`,exact:true})).toBeVisible();
+    await page.getByLabel('Nama pembuat',{exact:true}).fill('PEMBUAT FIT UI');
+    await page.getByRole('button',{name:'Aktiva',exact:true}).click();
     await page.getByLabel('Jenis jaringan untuk JTM',{exact:true}).selectOption('SKTM');await page.getByLabel('Jenis gardu untuk trafo',{exact:true}).selectOption('Gardu Cantol');await page.getByLabel('Volume Gardu Cantol',{exact:true}).fill('1');
     await expect(page.getByLabel('Volume SKTM',{exact:true})).toHaveValue('0.2');await expect(page.getByLabel('Kapasitas trafo Gardu Cantol 1',{exact:true})).toHaveValue('100');await expect(page.locator('.asset-row')).toHaveCount(2);
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:'../docs/screenshots/32-aktiva-relevan-mobile.png',fullPage:true});await expect.poll(()=>page.getByRole('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);

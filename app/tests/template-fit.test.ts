@@ -67,7 +67,7 @@ test('minimum WO import can use a matching template and publish without unrelate
   await ok('/profiles/'+profileId,'PUT',{...body,office:'KANTOR UJI',code:'FIT',confirmed:true,unitsConfirmed:true,validFrom:'2026-01-01',validUntil:'2026-12-31',officials:[{name:'PEMBUAT FIT',title:'TL Teknik',role:'maker',validFrom:'2026-01-01',validUntil:'2026-12-31'}]});
   w=(await ok('/workspace?mode=pt')).records[0];
   const assets=w.assets.map((a:any)=>a.type==='SUTR'?{...a,state:'present',quantity:.125}:a);
-  w=await ok('/records/'+w.id+'?mode=pt','PATCH',{revision:w.revision,assets,assetsConfirmed:true,supplement:{supervisorTitle:'',spkFull:'#VALUE!',party1Name:'#REF!'}});
+  w=await ok('/records/'+w.id+'?mode=pt','PATCH',{revision:w.revision,assets,assetsConfirmed:true,supplement:{makerName:'PEMBUAT FIT',supervisorTitle:'',spkFull:'#VALUE!',party1Name:'#REF!'}});
   assert.equal(w.raw.customer,null);assert.equal(w.raw.vendor,null);assert(w.assets.filter((a:any)=>a.state==='unknown').length>10);assert.equal(w.status,'ready');
   assert(!w.requiredSupplementFields.includes('supervisorTitle'));assert.equal(w.issues.filter((i:any)=>i.severity!=='info').length,0);
   const fit=assessTemplateFit(w,w.profile,pt,'pt','pt');assert.equal(fit.missing,0);assert.equal(fit.review,0);

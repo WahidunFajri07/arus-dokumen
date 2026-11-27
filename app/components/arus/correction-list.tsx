@@ -14,7 +14,7 @@ export type CorrectionFilter='all'|IssueGroup;
 export type CorrectionEntry={work:WorkView;issues:Issue[]};
 
 const filterOptions:readonly [CorrectionFilter,string][]=[
-  ['all','Semua'],['setup','Profil dan pejabat'],['surat','Data surat'],['assets','Rincian aktiva'],['source','Catatan pekerjaan'],
+  ['all','Semua'],['setup','Profil dan template'],['surat','Data surat'],['assets','Rincian aktiva'],['source','Catatan pekerjaan'],
 ];
 
 function correctionAction(work:WorkView,issue:Issue) {

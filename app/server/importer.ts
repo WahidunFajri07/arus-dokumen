@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
-import type { RawWork, User, Work, Supplement } from '../shared/domain.ts';
+import {readFileSync} from 'node:fs';
+import type { RawWork, User, Work, Supplement, SupplementSource } from '../shared/domain.ts';
 import {IMPORT_FIELDS,SUPPLEMENT_FIELDS,suggestMapping,mappingProblems,headerMatches} from '../shared/import-mapping.ts';
 import type {ImportMapping} from '../shared/import-mapping.ts';
 import { SOURCE_FIELDS, emptyAssets, emptySupplement, text, canAccess } from '../shared/domain.ts';
@@ -23,6 +24,16 @@ export function readBook(buffer: Buffer,cellStyles=false) {
     if (total>100*1024*1024 || entries>10000) throw new Error('Ekstraksi workbook melebihi batas aman 100 MB / 10.000 bagian.');
   }
   return XLSX.read(buffer,{type:'buffer',cellDates:false,cellFormula:true,cellText:true,sheetRows:10002,bookVBA:false,cellStyles});
+}
+
+export function readStoredWorkbook(sourceHash:string) {
+  const uploads=db.prepare('SELECT path FROM uploads WHERE hash=? ORDER BY created DESC').all(sourceHash) as {path:string}[];
+  for(const upload of uploads){
+    try {
+      const bytes=readFileSync(upload.path);
+      if(hash(bytes)===sourceHash)return readBook(bytes);
+    }catch{/* Retention may have removed an earlier copy. */}
+  }
 }
 function cellValue(cell: XLSX.CellObject | undefined, field?: string, date1904=false): string | number | null {
   if (!cell) return null;
@@ -56,9 +67,9 @@ export function inspectSheet(book: XLSX.WorkBook, name: string, explicitHeader?:
   });
   const {mapping:suggested,ambiguous}=suggestMapping(headers);
   const ciri=ciriInput(headers);
-  const mapping=ciri?ciriImportMapping({...suggested,...ciri.mapping}):suggested;
+  const mapping=ciri?ciriImportMapping({...suggested,...ciri.mapping,...(ambiguous.startDate?{startDate:undefined}:{})}):suggested;
   const preview=[];
-  for(let r=headerRow+1;r<=Math.min(range.e.r,headerRow+6);r++) preview.push({row:r+1,values:headers.map(h=>cellValue(sheet[h.column+(r+1)],h.column===ciri?.mapping.startDate?'startDate':undefined,!!book.Workbook?.WBProps?.date1904))});
+  for(let r=headerRow+1;r<=Math.min(range.e.r,headerRow+6);r++) preview.push({row:r+1,values:headers.map(h=>cellValue(sheet[h.column+(r+1)],headerMatches('startDate',h.label)?'startDate':undefined,!!book.Workbook?.WBProps?.date1904))});
   return {name,headerRow:headerRow+1,headers,mapping,ambiguous,preview,maxRow:Math.min(range.e.r+1,10002),sourceFormat:ciri?CIRI_FIX:undefined};
 }
 export function inspectBook(buffer: Buffer) {
@@ -98,12 +109,13 @@ function parseWorkRows(book:XLSX.WorkBook, sheetName:string, mapping:ImportMappi
 export function commitImport(user: User, buffer: Buffer, name: string, sheet: string, mapping: ImportMapping, headerRow: number, includeCompanions=false, profileName?:string) {
   const book=readBook(buffer),inspection=inspectSheet(book,sheet,headerRow),ciri=ciriInput(inspection.headers);
   if(ciri)mapping=ciriImportMapping(mapping);
-  if(ciri&&(!mapping.sequence||!mapping.startDate))throw new Error('Petakan kolom NO dan tanggal awal untuk CIRI FIX.');
+  if(ciri&&!mapping.sequence)throw new Error('Petakan kolom NO untuk CIRI FIX.');
   const {parsed,excluded,ambiguous}=parseWorkRows(book,sheet,mapping,headerRow,inspection.headers);
   if(parsed.some(r=>!canAccess(user,r.raw.ulp))) throw new Error('Workbook memuat ULP di luar akses akun. Minta Admin menyesuaikan akses.');
   const sourceHash=hash(buffer), batchId=id();
   const repeated=!!db.prepare('SELECT id FROM batches WHERE hash=? AND sheet=?').get(sourceHash,sheet);
   const details=ciri?ciriDetails(book,sheet):undefined;
+  const dateColumns=mapping.startDate?[mapping.startDate]:mapping.datePT||mapping.dateSTOP?[]:inspection.ambiguous.startDate??[];
   const selection:Work['templateSelection']=ciri?Object.fromEntries(templateOptions().filter(t=>isCiriTemplate(t)&&t.active&&!t.deleted).map(t=>[t.kind,t.id])):undefined;
   let completed=0;const warnings:string[]=[];
   transaction(()=> {
@@ -111,6 +123,10 @@ export function commitImport(user: User, buffer: Buffer, name: string, sheet: st
     db.prepare('INSERT INTO batches VALUES(?,?,?,?,?,?,?,?)').run(batchId,name,sheet,sourceHash,user.id,now(),JSON.stringify(mapping),excluded);
     for(const {row,raw,supplement} of parsed) {
       const work:Work={id:id(),batchId,sourceRow:row,sourceSheet:sheet,sourceHash,raw,sourceRaw:structuredClone(raw),supplement:emptySupplement(),supplementSources:initialSupplementSources(),assets:emptyAssets(raw),assetsConfirmed:false,reviews:{},revision:1,submitted:false,approval:null};
+      if(dateColumns.length)work.letterDateSources=dateColumns.map((column):SupplementSource=>({
+        value:text(cellValue(book.Sheets[sheet][column+row],'startDate',!!book.Workbook?.WBProps?.date1904)),
+        kind:'excel',label:`Excel: ${sheet}, ${column}${row}`,
+      }));
       if(!ciri)work.volumeSources=mappedVolumeSources(book.Sheets[sheet],row,mapping);
       for(const [field,value] of Object.entries(supplement))applySupplement(work,{[field]:value},{kind:'excel',label:`Excel: ${sheet}, ${mapping[field as keyof ImportMapping]}${row}`});
       if(ciri){work.templateSelection=selection;warnings.push(...applyCiriWorkbook(work,book.Sheets[sheet],ciri,mapping,details));}

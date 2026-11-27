@@ -26,10 +26,10 @@ test('adaptive upload, saved reordered mapping, grouped setup and reviewed share
   expect((await page.request.put('/api/profiles/'+id,{headers:{'X-Requested-With':'arus'},data:{...profileData,confirmed:false}})).status()).toBe(200);
   await page.getByRole('button',{name:'Buat dokumen',exact:true}).click();
   await page.getByLabel('Dokumen yang akan dibuat').selectOption('pt');
-  const token=String(Date.now()),headers=['WORK ORDER','UNIT ULP','CUSTOMER','PELAKSANA','URAIAN PEKERJAAN','KONTRAK SUMBER'];
-  const values=[[`UI-${token}-A`,'CIREBON KOTA','Pelanggan A','Vendor A','Pekerjaan A','KONTRAK-A'],[`UI-${token}-B`,'CIREBON KOTA','Pelanggan B','Vendor B','Pekerjaan B','KONTRAK-B']];
+  const token=String(Date.now()),headers=['WORK ORDER','UNIT ULP','CUSTOMER','PELAKSANA','URAIAN PEKERJAAN','KONTRAK SUMBER','TANGGAL BA'];
+  const values=[[`UI-${token}-A`,'CIREBON KOTA','Pelanggan A','Vendor A','Pekerjaan A','KONTRAK-A','2026-11-17'],[`UI-${token}-B`,'CIREBON KOTA','Pelanggan B','Vendor B','Pekerjaan B','KONTRAK-B','2026-11-17']];
   const bytes=(order:number[])=>{const b=XLSX.utils.book_new();XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet([['LAPORAN WO'],order.map(i=>headers[i]),...values.map(r=>order.map(i=>r[i]))]),'WO');return XLSX.write(b,{type:'buffer',bookType:'xlsx'});};
-  await page.locator('input[type=file]').setInputFiles({name:`WO-adaptif-${token}.xlsx`,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes([0,1,2,3,4,5])});
+  await page.locator('input[type=file]').setInputFiles({name:`WO-adaptif-${token}.xlsx`,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes([0,1,2,3,4,5,6])});
   await expect(page.getByRole('dialog',{name:'Periksa sumber data'})).toBeVisible();
   await expect(page.getByLabel('Baris header terakhir',{exact:true})).toHaveValue('2');
   await page.getByLabel('Baris header terakhir',{exact:true}).fill('1');
@@ -48,12 +48,12 @@ test('adaptive upload, saved reordered mapping, grouped setup and reviewed share
   await expect(page.locator('.shared-setup-summary').getByText('ULP CIREBON KOTA',{exact:true})).toHaveCount(1);
   await page.getByRole('button',{name:'Pilih semua hasil (2)',exact:true}).click();
   await page.getByRole('button',{name:'Isi data yang sama sekaligus',exact:true}).click();
-  await page.getByRole('checkbox',{name:/Lengkapi penandatangan dari master/}).uncheck();
-  await page.getByLabel('Tanggal BA Pemasukan',{exact:true}).fill('2026-11-17');
+  await expect(page.getByRole('checkbox',{name:/Lengkapi penandatangan dari master/})).toHaveCount(0);
+  await expect(page.getByLabel('Tanggal BA Pemasukan',{exact:true})).toHaveCount(0);
   await expect(page.getByLabel('Tanggal BA STOP',{exact:true})).toHaveCount(0);
   await page.getByLabel('Nama pembuat',{exact:true}).fill('PEMBUAT UJI UI');
   await page.getByRole('button',{name:'Periksa perubahan',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'2 pekerjaan · 4 perubahan isian',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'2 pekerjaan · 2 perubahan isian',exact:true})).toBeVisible();
   await page.screenshot({path:'../docs/screenshots/25-isian-bersama-pratinjau.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'../docs/screenshots/26-isian-bersama-mobile.png',fullPage:true});
@@ -64,7 +64,7 @@ test('adaptive upload, saved reordered mapping, grouped setup and reviewed share
   const workspace=await (await page.request.get('/api/workspace?mode=pt')).json(),works=workspace.records.filter((w:any)=>String(w.raw.wo).startsWith(`UI-${token}`));
   expect(works).toHaveLength(2);expect(works.every((w:any)=>w.supplement.datePT==='2026-11-17'&&w.supplement.makerName==='PEMBUAT UJI UI'&&w.supplement.spkFull.startsWith('KONTRAK-')&&!w.assetsConfirmed&&!w.approval)).toBe(true);
   await page.setViewportSize({width:1440,height:1000});
-  await page.locator('input[type=file]').setInputFiles({name:'WO-urutan-baru.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes([5,3,0,1,4,2])});
+  await page.locator('input[type=file]').setInputFiles({name:'WO-urutan-baru.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes([5,3,0,1,4,2,6])});
   await expect(page.getByText('Format tersimpan: WO adaptif UI',{exact:true})).toBeVisible();
   const advanced=page.locator('details.import-advanced');await advanced.locator('summary').click();
   await expect(page.getByLabel('NO WO *',{exact:true})).toHaveValue('C');await expect(page.getByLabel('Nomor SP/SPK lengkap',{exact:true})).toHaveValue('A');

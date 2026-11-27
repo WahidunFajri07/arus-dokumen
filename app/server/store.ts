@@ -7,6 +7,8 @@ import { canAccess, UNITS } from '../shared/domain.ts';
 import {ORIGINAL_LAYOUTS} from '../shared/original-layouts.ts';
 import {CIRI_LAYOUTS} from '../shared/ciri-layouts.ts';
 import {CIRI_FIX,CIRI_TEMPLATE_IDS,clearCiriTitlesFromNames} from '../shared/ciri-fix.ts';
+import {letterSupplement} from '../shared/letter-data.ts';
+import {restoreCirebonPtSignerBlock} from '../shared/template-autofill.ts';
 
 export const dataDir = path.resolve(process.env.ARUS_DATA_DIR || 'data');
 mkdirSync(dataDir, { recursive: true });
@@ -51,12 +53,22 @@ export function templates(): Template[] { return (db.prepare('SELECT data FROM t
 export function templateOptions():Template[] {const all=new Map((db.prepare('SELECT data FROM template_library ORDER BY rowid DESC').all() as any[]).map(r=>{const t=JSON.parse(r.data) as Template;return [t.id!,t] as const;}));for(const t of templates())all.set(t.id||'default-'+t.kind,{...t,id:t.id||'default-'+t.kind});return [...all.values()];}
 export function getTemplateById(templateId:string):Template|undefined {return templateOptions().find(t=>t.id===templateId);}
 export function templatesFor(work:Work):Template[] {return templates().map(fallback=>{const selected=work.templateSelection?.[fallback.kind];if(!selected)return fallback;const t=getTemplateById(selected);return t?.kind===fallback.kind?t:{...fallback,id:selected,active:false,deleted:true};});}
-export function saveTemplate(template:Template,asDefault=false) {const next={...template,id:template.id||'default-'+template.kind};db.prepare('INSERT INTO template_library VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,kind=excluded.kind').run(next.id,next.kind,JSON.stringify(next));if(asDefault||templates().find(t=>t.kind===next.kind)?.id===next.id)db.prepare('UPDATE templates SET data=? WHERE kind=?').run(JSON.stringify(next),next.kind);return next;}
+export function saveTemplate(template:Template,asDefault=false) {
+  const next={...template,id:template.id||'default-'+template.kind};
+  const data=JSON.stringify(next);
+  db.prepare('INSERT INTO template_library VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,kind=excluded.kind').run(next.id,next.kind,data);
+  if(asDefault||templates().find(t=>t.kind===next.kind)?.id===next.id)db.prepare('UPDATE templates SET data=? WHERE kind=?').run(data,next.kind);
+  return next;
+}
 export function nextTemplateVersion(kind:Template['kind']) {return Math.max(0,...templateOptions().filter(t=>t.kind===kind).map(t=>t.version))+1;}
 export function profileFor(work: Work): Profile | undefined { return profiles().find(p=>p.ulp===work.raw.ulp); }
-export function snapshot(work: Work, mode: string) { return { work:{...work,approval:null,submitted:false},profile:profileFor(work),templates:templatesFor(work).map(({profileSuggestions,...template})=>template),mode }; }
+export function snapshot(work: Work, mode: string) {
+  const selected=templatesFor(work);
+  const supplement=letterSupplement(work);
+  return {work:{...work,supplement,approval:null,submitted:false},profile:profileFor(work),templates:selected.map(({profileSuggestions,...template})=>template),mode};
+}
 export function approvalHash(work: Work, mode: string) {
-  const {volumeSources,...record}=work;
+  const {volumeSources,garduImport,...record}=work;
   return hash(JSON.stringify(snapshot(record,mode)));
 }
 export function transaction<T>(fn: () => T): T {
@@ -64,7 +76,7 @@ export function transaction<T>(fn: () => T): T {
   try { const result=fn(); db.exec('COMMIT'); return result; } catch(error) { db.exec('ROLLBACK'); throw error; }
 }
 for (const ulp of UNITS) {
-  const p: Profile={id:ulp.toLowerCase().replaceAll(' ','-'),ulp,company:'PT. PLN (PERSERO)',division:'DISTRIBUSI JAWA BARAT',up3:'UP3 CIREBON',office:'',city:'Cirebon',code:'',organizationKey:'PLN-CIREBON',confirmed:false,unitsConfirmed:false,version:1,validFrom:'',validUntil:''};
+  const p: Profile={id:ulp.toLowerCase().replaceAll(' ','-'),ulp,company:'PT. PLN (PERSERO)',division:'DISTRIBUSI JAWA BARAT',up3:'UP3 CIREBON',office:'',city:'Cirebon',code:'',organizationKey:'PLN-CIREBON',confirmed:false,unitsConfirmed:false,version:1};
   db.prepare('INSERT OR IGNORE INTO profiles VALUES(?,?)').run(p.id,JSON.stringify(p));
 }
 for (const t of [{kind:'pt',title:'BERITA ACARA PEMASUKKAN TEGANGAN',version:1,active:false},{kind:'stop',title:'BERITA ACARA SERAH TERIMA OPERASI PENGUSAHAAN',version:1,active:false}]) db.prepare('INSERT OR IGNORE INTO templates VALUES(?,?)').run(t.kind,JSON.stringify(t));
@@ -81,6 +93,11 @@ transaction(()=>{
     else if(!stored.deleted&&!stored.approvedAt&&stored.layout?.format==='builtin'&&stored.layout.sourceName===layout.sourceName&&JSON.stringify(stored.layout)!==JSON.stringify(layout)){
       saveTemplate({...stored,version:nextTemplateVersion(kind),layout});
     }
+  }
+  for(const template of templateOptions()){
+    if(template.kind!=='pt'||template.deleted||!template.layout)continue;
+    const layout=restoreCirebonPtSignerBlock(template.layout);
+    if(layout)saveTemplate({...template,layout,version:nextTemplateVersion('pt')});
   }
   const ciriRecords=db.prepare("SELECT data FROM records WHERE json_extract(data,'$.sourceFormat')=?").all(CIRI_FIX) as {data:string}[];
   for(const {data} of ciriRecords){

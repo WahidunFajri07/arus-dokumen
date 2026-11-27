@@ -19,7 +19,7 @@ import {CIRI_FIX,allowsNoInstalledAssets,usesCiriSource} from '../../shared/ciri
 export type MasterTarget={type:'profile';ulp:string}|{type:'template';kind:'pt'|'stop'};
 type Props={data:Workspace;user:User;mode:Mode;setMode:(m:Mode)=>void;batch:string;setBatch:(id:string)=>void;selected:Set<string>;setSelected:(ids:Set<string>)=>void;upload:()=>void;sample:()=>void;busy:boolean;edit:(id:string,tab?:string)=>void;bulk:()=>void;number:()=>void;remove:(target:DeleteTarget)=>void;setup:(target:MasterTarget)=>void;history:()=>void;newProcess:()=>void;refresh:()=>Promise<void>;notify:(text:string,error?:boolean)=>void};
 const checklist:readonly {group:IssueGroup;title:string;description:string;action:string}[]=[
-  {group:'setup',title:'Profil dan pejabat',description:'Profil ULP, template, dan penugasan pejabat.',action:'Atur profil / template'},
+  {group:'setup',title:'Profil dan template',description:'Identitas ULP, satuan, dan template yang dipilih.',action:'Atur profil / template'},
   {group:'surat',title:'Data surat',description:'Tanggal BA, nomor, SPK, dan penandatangan.',action:'Lengkapi data surat'},
   {group:'assets',title:'Rincian aktiva',description:'Periksa rincian aktiva dan konfirmasi daftar terpasang.',action:'Periksa aktiva'},
   {group:'source',title:'Catatan pekerjaan',description:'Periksa WO berulang dan status pekerjaan khusus.',action:'Periksa catatan'},

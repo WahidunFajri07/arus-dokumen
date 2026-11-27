@@ -5,7 +5,7 @@ import {applySupplement} from '../shared/supplement-source.ts';
 import {workbookVolume} from './workbook-volumes.ts';
 
 type Table={name:string;sheet:XLSX.WorkSheet;columns:Map<string,string>;rows:Map<string,{row:number;values:Record<string,string|number|null>}>;duplicates:Set<string>};
-const fields:Partial<Record<keyof Supplement,string>>={datePT:'TANGGAL BA PEMASUKAN',numberPT:'NOMOR BA PEMASUKAN',dateSTOP:'TANGGAL BA STOP',numberSTOP:'NOMOR BA STOP',spkFull:'NOMOR SP/SPK LENGKAP',makerName:'NAMA PEMBUAT',makerTitle:'JABATAN PEMBUAT',party1Name:'NAMA PIHAK PERTAMA',party1Title:'JABATAN PIHAK PERTAMA',party2Name:'NAMA PIHAK KEDUA',party2Title:'JABATAN PIHAK KEDUA',supervisorTitle:'JABATAN PENGOPERASIAN'};
+const fields:Partial<Record<keyof Supplement,string>>={datePT:'TANGGAL BA PEMASUKAN',numberPT:'NOMOR BA PEMASUKAN',dateSTOP:'TANGGAL BA STOP',numberSTOP:'NOMOR BA STOP',spkFull:'NOMOR SP/SPK LENGKAP',makerTitle:'JABATAN PEMBUAT',party1Title:'JABATAN PIHAK PERTAMA',party2Title:'JABATAN PIHAK KEDUA',supervisorTitle:'JABATAN PENGOPERASIAN'};
 function readTable(book:XLSX.WorkBook,name:string):Table|undefined {
   const sheet=book.Sheets[name],index=book.SheetNames.indexOf(name);
   if(!sheet||book.Workbook?.Sheets?.[index]?.Hidden)return;
@@ -73,7 +73,11 @@ export function completeFromCompanions(work:Work,book:XLSX.WorkBook,unique=true)
   const result=companionValues(book,work.raw,unique),next=structuredClone(work),defaults=emptySupplement();let filled=0;
   for(const [key,value] of Object.entries(result.supplement)){
     const field=key as keyof Supplement;
-    if(value&&(!text(next.supplement[field])||next.supplement[field]===defaults[field])){if(next.supplement[field]!==value){const source=result.sources.find(s=>s.name==='DATA SURAT');applySupplement(next,{[field]:value},{kind:'excel',label:`Excel: DATA SURAT${source?', baris '+source.row:''}`});filled++;}}
+    if(!value||text(next.supplement[field])&&next.supplement[field]!==defaults[field]||next.supplement[field]===value)continue;
+    const source=result.sources.find(s=>s.name==='DATA SURAT'),header=fields[field];
+    const column=header?companionTables(book).surat?.columns.get(header):undefined;
+    applySupplement(next,{[field]:value},{kind:'excel',label:source?`Excel: ${source.name}, ${column?column+source.row:'baris '+source.row}`:'Excel: DATA SURAT'});
+    filled++;
   }
   let assetChanges=0;
   if(!work.assetsConfirmed)for(const imported of result.assets){

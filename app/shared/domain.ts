@@ -1,7 +1,8 @@
 import {documentFields,templateFields} from './document-fields.ts';
 import {assetConfirmationProblems,confirmedNoInstalledAssets} from './asset-scope.ts';
 import {unrepresentedAssets} from './template-fit.ts';
-import {CIRI_FIX,ciriCompletedWithCableNote,ciriNumber,isCiriSignerName,usesCiriSource} from './ciri-fix.ts';
+import {CIRI_FIX,ciriCompletedWithCableNote,ciriNumber,usesCiriSource} from './ciri-fix.ts';
+import {isLetterDate,letterDate,letterSupplement} from './letter-data.ts';
 export type Role = 'operator' | 'reviewer' | 'admin';
 export type User = { id: string; name: string; email: string; roles: Role[]; units: string[] };
 export type Mode = 'paket' | 'pt' | 'stop';
@@ -14,23 +15,27 @@ export const SOURCE_FIELDS = [
   ['jtr','JTR'], ['jtm','JTM'], ['trafo50','TRAFO 50'], ['trafo100','TRAFO 100'],
   ['trafo160','TRAFO 160'], ['trafo250','TRAFO 250'], ['category','JENIS KR'],
   ['wo','NO WO'], ['spkPartial','NO SPK (HANYA ANGKA)'], ['supervisor','PENGAWAS UP3'],
-  ['vendor','VENDOR'], ['startDate','TANGGAL AWAL'], ['endDate','TANGGAL AKHIR'],
+  ['vendor','VENDOR'], ['startDate','Tanggal BA dari Excel'], ['endDate','TANGGAL AKHIR'],
   ['description','PEKERJAAN'], ['energization','NYALA'],
 ] as const;
 export type SourceField = typeof SOURCE_FIELDS[number][0];
 export type RawWork = Record<SourceField, string | number | null>;
 export type Asset = { type: string; state: 'unknown' | 'present' | 'na'; quantity: number | null; unit: string; detail: string; transformers?: { quantity: number; capacity: number }[] };
 export type VolumeSources = Record<string,{quantity:number;unit:string;display:string}>;
+export type GarduImport = {
+  source?: 'main'|'detail'|'combined';
+  transformers?: NonNullable<Asset['transformers']>;
+  issue?: {message:string;details:{label:string;value:string}[]};
+};
 export type Supplement = {
   datePT: string; dateSTOP: string; numberPT: string; numberSTOP: string;
   spkFull: string; supervisorTitle: string; makerName: string; makerTitle: string;
   party1Name: string; party1Title: string; party2Name: string; party2Title: string;
   attachmentReference: string; correctionReason: string;
 };
-export type SupplementSource={value:string;kind:'excel'|'profile'|'numbering'|'default'|'unavailable'|'existing';label:string};
-export type Official = {name:string;title:string;role:'maker'|'party1'|'party2';validFrom:string;validUntil:string};
-export type TemplateProfileSuggestion={ulp:string;fields:Record<string,string>;officials:Official[];source:string;warnings:string[]};
-export type Profile = { id: string; ulp: string; company: string; division: string; up3: string; office: string; city: string; code: string; organizationKey: string; confirmed: boolean; unitsConfirmed: boolean; version: number; validFrom: string; validUntil: string;officials?:Official[];pendingTemplateSource?:{id:string;version:number} };
+export type SupplementSource={value:string;kind:'excel'|'profile'|'numbering'|'default'|'unavailable'|'existing';label:string;manuallyEntered?:true};
+export type TemplateProfileSuggestion={ulp:string;fields:Record<string,string>;source:string;warnings:string[]};
+export type Profile = { id: string; ulp: string; company: string; division: string; up3: string; office: string; city: string; code: string; organizationKey: string; confirmed: boolean; unitsConfirmed: boolean; version: number;pendingTemplateSource?:{id:string;version:number} };
 export type Template = { id?:string;kind: Kind; title: string; version: number; active: boolean; approvedBy?: string; approvedAt?: string;deleted?:boolean;deletedAt?:string;layout?:import('./templates.ts').LetterLayout;profileSuggestions?:TemplateProfileSuggestion[];basedOnVersion?:number };
 export type Review = { reason: string; by: string; at: string; fingerprint: string };
 export type Approval = { hash: string; by: string; name: string; at: string; mode: Mode };
@@ -38,7 +43,9 @@ export type Work = {
   id: string; batchId: string; sourceRow: number; sourceSheet: string; sourceHash: string;
   sourceFormat?: typeof CIRI_FIX;
   raw: RawWork; sourceRaw?: RawWork; supplement: Supplement; supplementSources?:Partial<Record<keyof Supplement,SupplementSource>>; assets: Asset[]; assetsConfirmed: boolean;
+  letterDateSources?: SupplementSource[];
   volumeSources?: VolumeSources;
+  garduImport?: GarduImport;
   noInstalledAssets?: boolean;
   reviews: Record<string, Review>; revision: number; submitted: boolean; approval: Approval | null;
   numbering?: Partial<Record<Kind,{number:string;sequence:number}>>;
@@ -76,13 +83,15 @@ export function validate(work: Work, context: { profile?: Profile; templates: Te
   const selectedKinds=kinds(mode);
   const usesCiri=(kind:Kind)=>usesCiriSource(work,kind,context.templates.find(t=>t.kind===kind));
   const allCiri=selectedKinds.every(usesCiri);
+  const supplement=letterSupplement(work);
+  const date=letterDate(work);
   const add = (code: string, severity: Issue['severity'], field: string, message: string) => {
     const fingerprint = issueFingerprint(code, field, message);
     const decision = work.reviews[code + ':' + field];
     issues.push({ code, severity, field, message, fingerprint, resolved: severity === 'info' || (severity === 'review' && !!decision && decision.fingerprint === fingerprint), decision });
   };
   const required = (field: keyof Supplement, name: string) => {
-    if (!text(work.supplement[field]) || text(work.supplement[field]) === '0') add('V-04', 'error', field, `${name} belum diisi.`);
+    if (!text(supplement[field]) || text(supplement[field]) === '0') add('V-04', 'error', field, `${name} belum diisi.`);
   };
   const usedMerge=new Set(kinds(mode).flatMap(kind=>[...templateFields(context.templates.find(t=>t.kind===kind),kind)]));
   const usedRaw=new Set<SourceField>(['wo','ulp']);
@@ -91,7 +100,7 @@ export function validate(work: Work, context: { profile?: Profile; templates: Te
   for (const field of usedRaw) if (!text(work.raw[field]) || text(work.raw[field]) === '0') add('V-04', 'error', field, `${SOURCE_FIELDS.find(f => f[0] === field)?.[1]} wajib diisi untuk template terpilih.`);
   for (const [key,value] of Object.entries(work.raw)) if (/^#(REF!|VALUE!|DIV\/0!|N\/A|NAME\?|NUM!|SPILL!|FORMULA!|ERROR!)/.test(text(value))) add('V-04',usedRaw.has(key as SourceField)?'error':'info',key,`Nilai sumber ${key} mengandung error Excel (${value}).`);
   const usedSupplement=new Set(kinds(mode).flatMap(kind=>documentFields(context.templates.find(t=>t.kind===kind),kind,mode).map(([field])=>field)));
-  for (const [key,value] of Object.entries(work.supplement)) if (usedSupplement.has(key as keyof Supplement)&&/^#(REF!|VALUE!|DIV\/0!|N\/A|NAME\?|NUM!|SPILL!|FORMULA!|ERROR!)/.test(text(value))) add('V-04','error',key,`Isian surat ${key} mengandung error Excel (${value}).`);
+  for (const [key,value] of Object.entries(supplement)) if (usedSupplement.has(key as keyof Supplement)&&/^#(REF!|VALUE!|DIV\/0!|N\/A|NAME\?|NUM!|SPILL!|FORMULA!|ERROR!)/.test(text(value))) add('V-04','error',key,`Isian surat ${key} mengandung error Excel (${value}).`);
   const profile = context.profile;
   if (!profile || (!allCiri&&!profile.confirmed)) add('V-12', 'error', 'profile', 'Profil organisasi ULP belum disahkan.');
   if (!allCiri&&!profile?.unitsConfirmed) add('V-10', 'error', 'units', 'Satuan volume sumber dan pemetaan jaringan belum dikonfirmasi.');
@@ -102,42 +111,42 @@ export function validate(work: Work, context: { profile?: Profile; templates: Te
   if (!confirmedNoInstalledAssets(work,allCiri)&&volumeKeys.every(k => numberValue(work.raw[k]) === 0)) add('V-08', 'review', 'volume', 'Semua volume sumber nol. Lengkapi aktiva realisasi dan alasan pemeriksaan.');
   for (const k of volumeKeys) {
     if(!text(work.raw[k]))continue; // Optional source reference; verified assets remain mandatory.
+    if(work.sourceFormat===CIRI_FIX&&k.startsWith('trafo')&&text(work.raw[k])==='-')continue;
     const n = numberValue(work.raw[k]);
     if (n === null || n < 0 || (k.startsWith('trafo') && !Number.isInteger(n))) add('V-09','error',k,`Nilai ${k} tidak valid; gunakan angka nonnegatif${k.startsWith('trafo') ? ' bulat' : ''}.`);
   }
   const assetProblems=assetConfirmationProblems(work,allCiri);
   if(!work.assetsConfirmed&&!assetProblems.some(p=>p.field==='assets'))add('V-10','error','assets','Periksa aktiva yang relevan dan konfirmasi kelengkapan daftar realisasi.');
   for(const problem of assetProblems)add(problem.code,'error',problem.field,problem.message);
+  if(work.garduImport?.issue)add('V-18','review','garduAllocation',work.garduImport.issue.message);
   const present = work.assets.filter(a => a.state === 'present');
   const jtm = numberValue(work.raw.jtm) ?? 0;
   const sourceTrafo = [50,100,160,250].map(capacity => ({ capacity, quantity: numberValue(work.raw[`trafo${capacity}` as SourceField]) ?? 0 }));
   const verifiedTrafo = present.flatMap(a => a.transformers ?? []);
-  if (sourceTrafo.some(t => text(work.raw[`trafo${t.capacity}` as SourceField]) && t.quantity !== verifiedTrafo.filter(v => v.capacity === t.capacity).reduce((sum,v) => sum + v.quantity,0)) || verifiedTrafo.some(t => ![50,100,160,250].includes(t.capacity))) add('V-14','review','transformers','Rincian trafo terverifikasi berbeda dari kolom sumber. Jelaskan koreksi/kapasitas tambahan.');
+  const expectedTrafo=work.garduImport?.transformers;
+  const totalAt=(items:typeof verifiedTrafo,capacity:number)=>items.filter(t=>t.capacity===capacity).reduce((sum,t)=>sum+t.quantity,0);
+  const differentTrafo=expectedTrafo
+    ? [...new Set([...expectedTrafo,...verifiedTrafo].map(t=>t.capacity))].some(capacity=>totalAt(expectedTrafo,capacity)!==totalAt(verifiedTrafo,capacity))
+    : sourceTrafo.some(t=>text(work.raw[`trafo${t.capacity}` as SourceField])&&t.quantity!==totalAt(verifiedTrafo,t.capacity))||verifiedTrafo.some(t=>![50,100,160,250].includes(t.capacity));
+  if(differentTrafo&&!work.garduImport?.issue)add('V-14','review','transformers','Rincian trafo terverifikasi berbeda dari kolom sumber. Jelaskan koreksi/kapasitas tambahan.');
   if(work.assetsConfirmed&&profile?.unitsConfirmed) {
     const verifiedJTR=present.filter(a=>a.type==='SUTR').reduce((sum,a)=>sum+(a.quantity??0),0);
     const verifiedJTM=present.filter(a=>['SUTM','SKTM','SLTM INDOOR'].includes(a.type)).reduce((sum,a)=>sum+(a.quantity??0),0);
     if((text(work.raw.jtr)&&Math.abs(verifiedJTR-(numberValue(work.raw.jtr)??0))>1e-10)||(text(work.raw.jtm)&&Math.abs(verifiedJTM-jtm)>1e-10))add('V-14','review','networkVolume',`Volume jaringan terverifikasi (SUTR ${formatVolume(verifiedJTR)}, TM ${formatVolume(verifiedJTM)}) berbeda dari sumber (JTR ${formatVolume(numberValue(work.raw.jtr))}, JTM ${formatVolume(numberValue(work.raw.jtm))}). Jelaskan realisasi/koreksinya.`);
   }
-  if(!allCiri){
-    for (const field of ['startDate', 'endDate'] as const) if (text(work.raw[field])&&!validDate(text(work.raw[field]))) add('V-11','info',field,'Tanggal referensi pekerjaan tidak valid; tidak dipakai sebagai tanggal BA.');
-    if (text(work.raw.startDate)&&text(work.raw.endDate)&&text(work.raw.startDate) > text(work.raw.endDate)) add('V-11','info','workDates','Tanggal akhir referensi pekerjaan mendahului tanggal awal.');
-  }
+  if(!date.value)add('V-17','error','startDate',date.ambiguous?'Ada beberapa sumber tanggal BA. Pilih satu kolom tanggal saat impor.':'Tanggal BA kosong, tidak valid, atau kolom tanggal belum dipetakan.');
   for (const kind of selectedKinds) {
     const template=context.templates.find(t=>t.kind===kind);
     for(const [field,label] of documentFields(template,kind,mode)){
-      if(!['spkFull','attachmentReference'].includes(field)&&!(usesCiri(kind)&&isCiriSignerName(field)))required(field,label);
+      if(!isLetterDate(field)&&field!=='spkFull'&&field!=='attachmentReference')required(field,label);
     }
     const unsupported=unrepresentedAssets(work,template,kind);
     if(unsupported.length)add('V-15','error','assetCoverage',`Template ${kind.toUpperCase()} belum menampilkan aktiva ${unsupported.join(', ')}. Pilih template dengan rincian aktiva yang sesuai.`);
-    const dateField = kind === 'pt' ? 'datePT' : 'dateSTOP';
     const numberField = kind === 'pt' ? 'numberPT' : 'numberSTOP';
-    if (work.supplement[dateField] && !validDate(work.supplement[dateField])) add('V-11','error',dateField,'Tanggal berita acara tidak valid.');
-    const date = work.supplement[dateField];
     if (usesCiri(kind)) {
       const source=work.sourceRaw??work.raw,number=ciriNumber(source);
-      if(!validDate(text(source.startDate))||date!==text(source.startDate))add('V-17','error',dateField,'Tanggal CIRI FIX harus memakai tanggal dari baris Excel yang sama. Periksa kolom tanggal pada saat impor.');
       if(!number||work.supplement[numberField]!==number||text(source.ulp)!==text(work.raw.ulp))add('V-17','error',numberField,'Nomor CIRI FIX harus mengikuti kolom NO, ULP, dan tanggal dari baris Excel yang sama. Periksa pemetaan saat impor.');
-    } else if (profile && date && ((profile.validFrom && date < profile.validFrom) || (profile.validUntil && date > profile.validUntil))) add('V-12','error',dateField,'Profil/penugasan pejabat tidak berlaku pada tanggal berita acara.');
+    }
     if (!context.templates.some(t => t.kind === kind && t.active)) add('V-15','error','template:' + kind,`Template ${kind === 'pt' ? 'Pemasukan Tegangan' : 'STOP'} belum disahkan.`);
   }
   if (usedMerge.has('nomor_spk')&&!text(work.supplement.spkFull)) {
@@ -148,11 +157,6 @@ export function validate(work: Work, context: { profile?: Profile; templates: Te
     const used=templateFields(context.templates.find(t=>t.kind==='stop'),'stop');
     if (used.has('referensi_pt')&&mode === 'stop' && !text(work.supplement.attachmentReference)) add('V-16','error','attachmentReference','Template STOP ini memerlukan referensi BA Pemasukan Tegangan.');
   }
-  if(profile?.confirmed) for(const [role,name,title,date] of [
-    ...(mode!=='stop'&&!usesCiri('pt')?[['maker',work.supplement.makerName,work.supplement.makerTitle,work.supplement.datePT]]:[]),
-    ...(mode!=='pt'&&!usesCiri('stop')?[['party1',work.supplement.party1Name,work.supplement.party1Title,work.supplement.dateSTOP],['party2',work.supplement.party2Name,work.supplement.party2Title,work.supplement.dateSTOP]]:[]),
-  ]) if(name&&validDate(date)&&!profile.officials?.some(o=>o.role===role&&o.name===name&&o.title===title&&o.validFrom<=date&&o.validUntil>=date)) add('V-12','error',role,`Nama/jabatan ${name} belum sesuai penugasan pejabat yang berlaku pada tanggal BA.`);
-  if (mode === 'paket' && work.supplement.datePT > work.supplement.dateSTOP) add('V-11','review','documentDates','Tanggal pemasukan tegangan sesudah tanggal STOP; periksa atau jelaskan pengecualian.');
   return issues;
 }
 export function workStatus(work: Work, issues: Issue[]): WorkView['status'] {

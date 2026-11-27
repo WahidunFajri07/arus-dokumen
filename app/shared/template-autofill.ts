@@ -25,6 +25,22 @@ const hasPlaceholder=(text:string)=>text.includes('{{');
 const normalized=(text:string)=>text.toUpperCase().replace(/[^A-Z0-9]/g,'');
 const headingText=(text:string)=>text.trim().replace(/\s+/g,' ');
 
+export function restoreCirebonPtSignerBlock(layout:LetterLayout):LetterLayout|undefined {
+ if(layout.sourceName!==CIRI_LAYOUTS.pt.sourceName&&!layout.warnings.includes(CIREBON_MAPPING_NOTICE))return;
+ const index=layout.rows.findIndex(row=>row.cells.length===1&&row.cells[0].text.trim()==='dari {{perusahaan}} {{unit_induk}}, {{up3}} - ULP {{ulp}},');
+ const address=layout.rows[index]?.cells[0]?.id.match(/^A(\d+)$/);
+ const intro=layout.rows[index-2];
+ if(!address||!intro||intro.cells.length!==1||!/^Kami yang bertanda tangan di bawah ini\s*[:,]$/i.test(intro.cells[0].text.trim())||layout.rows[index+1]?.cells.length!==0)return;
+ const offset=Number(address[1])-14;
+ const reference=CIRI_LAYOUTS.pt.rows.slice(13,15);
+ const rows=[...layout.rows];
+ rows[index-2]={...intro,cells:[{...intro.cells[0],text:'Kami yang bertanda tangan di bawah ini :'}]};
+ for(const [position,row] of reference.entries()){
+  rows[index+position]={...rows[index+position],cells:row.cells.map(cell=>({...cell,id:cell.id.replace(/\d+$/,number=>String(Number(number)+offset))}))};
+ }
+ return {...layout,rows};
+}
+
 export function autoMapCirebonTemplate(layout:LetterLayout,requestedKind?:Kind):LetterLayout|undefined {
  if(layout.format!=='excel'||!layout.range||layout.warnings.includes(CIREBON_MAPPING_NOTICE))return;
  const bounds=layout.range.match(/^A(\d+):[A-Z]+(\d+)$/);

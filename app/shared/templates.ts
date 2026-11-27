@@ -21,7 +21,7 @@ export const MERGE_FIELDS=[
  ...(['cantol','portal','tembok'] as const).map(key=>['kapasitas_gardu_'+key,'Kapasitas gardu '+key] as const),
  ['rincian_phbtm','Rincian PHBTM'],['aktiva_lainnya','Aktiva tambahan di luar format'],
 ] as const;
-export const PROFILE_FIELDS=[['company','Badan usaha'],['division','Distribusi / unit induk'],['up3','UP3'],['office','Kantor / tempat BA'],['city','Kota'],['code','Kode ULP'],['organizationKey','Identitas penerbit'],['validFrom','Berlaku sejak'],['validUntil','Berlaku sampai']] as const;
+export const PROFILE_FIELDS=[['company','Badan usaha'],['division','Distribusi / unit induk'],['up3','UP3'],['office','Kantor / tempat BA'],['city','Kota'],['code','Kode ULP'],['organizationKey','Identitas penerbit']] as const;
 export function templateProblems(layout:LetterLayout,kind:'pt'|'stop') {
  const content=layout.rows.flatMap(r=>r.cells.map(c=>c.text)).join('\n');
  const found=[...content.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map(m=>m[1]);

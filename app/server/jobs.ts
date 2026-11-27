@@ -44,7 +44,7 @@ export function createJob(user:User, works:Work[],mode:Mode) {
   const job:Job={id:id(),owner:user.id,created:now(),status:'queued',mode,items:works.map(work=>({snapshot:{...snapshot(work,mode) as DocumentSnapshot,volumeFormat:'three-decimals'},status:'pending'})),completed:0,total:works.length*kinds(mode).length};
   transaction(()=> {
     if(works.some(work=>getWork(work.id)?.revision!==work.revision))throw new Error('Data pekerjaan berubah atau sudah dihapus. Muat ulang sebelum menerbitkan.');
-    checkSequenceClaims(works,kinds(mode));
+    checkSequenceClaims(job.items.map(item=>item.snapshot.work),kinds(mode));
     db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(job.id,user.id,key,job.status,job.created,JSON.stringify(job));
     for(const work of works) for(const kind of kinds(mode)) {
       const number=kind==='pt'?work.supplement.numberPT:work.supplement.numberSTOP;

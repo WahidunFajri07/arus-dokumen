@@ -10,6 +10,7 @@ export const SUPPLEMENT_FIELDS = [
   ['supervisorTitle','Jabatan pengoperasian'], ['attachmentReference','Referensi BA Pemasukan Tegangan'],
 ] as const satisfies readonly (readonly [keyof Supplement,string])[];
 export const IMPORT_FIELDS = [...SOURCE_FIELDS,...SUPPLEMENT_FIELDS];
+export const LETTER_IMPORT_FIELDS = IMPORT_FIELDS.filter(([field])=>!['endDate','datePT','dateSTOP','makerName','party1Name','party2Name'].includes(field));
 export type ImportField = SourceField | typeof SUPPLEMENT_FIELDS[number][0];
 export type ImportMapping = Partial<Record<ImportField,string>>;
 export const REQUIRED_IMPORT_FIELDS = ['wo','ulp'] as const;
@@ -20,7 +21,7 @@ const aliases:Partial<Record<ImportField,string[]>> = {
   ulp:['UNIT LAYANAN PELANGGAN','UNIT ULP'],vendor:['PELAKSANA','NAMA VENDOR'],
   description:['URAIAN PEKERJAAN','DESKRIPSI PEKERJAAN'],sequence:['NOMOR','NO URUT'],
   spkPartial:['NO SPK','NOMOR SPK PARSIAL'],supervisor:['PENGAWAS','NAMA PENGAWAS UP3'],
-  startDate:['TANGGAL MULAI','TGL AWAL'],endDate:['TANGGAL SELESAI','TGL AKHIR'],energization:['STATUS NYALA','STATUS PEKERJAAN'],
+  startDate:['TANGGAL','TGL','TANGGAL BA','TGL BA','TANGGAL AWAL','TANGGAL MULAI','TGL AWAL','TANGGAL BA PT','TANGGAL BA PEMASUKAN','TANGGAL BA PEMASUKAN TEGANGAN','TANGGAL BA STOP'],endDate:['TANGGAL SELESAI','TGL AKHIR'],energization:['STATUS NYALA','STATUS PEKERJAAN'],
   datePT:['TANGGAL BA PT','TANGGAL BA PEMASUKAN TEGANGAN'],numberPT:['NOMOR BA PT','NOMOR BA PEMASUKAN TEGANGAN'],
   makerName:['NAMA PEMBUAT / TL TEKNIK'],
 };
@@ -30,7 +31,7 @@ export function headerMatches(field:ImportField,label:string) {
 }
 export function suggestMapping(headers:ImportHeader[]) {
   const mapping:ImportMapping={},ambiguous:Partial<Record<ImportField,string[]>>={};
-  for(const [field] of IMPORT_FIELDS) {
+  for(const [field] of LETTER_IMPORT_FIELDS) {
     const matches=headers.filter(h=>headerMatches(field,h.label));
     if(matches.length===1)mapping[field]=matches[0].column;
     else if(matches.length>1)ambiguous[field]=matches.map(h=>h.column);
