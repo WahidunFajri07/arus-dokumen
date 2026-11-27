@@ -541,3 +541,27 @@ test('CIRI FIX, REAL and other template variants share Excel dates and manual na
   assert.equal(switched.supplement.party2Name,'NAMA KEDUA UJI');
   assert.equal(switched.supplement.dateSTOP,'2026-02-01');
 });
+
+test('BA STOP drafts can omit the printed ULP and still be activated',async()=>{
+  if(!cookie){
+    const setup=await request('/auth/setup','POST',{name:'Admin Template Uji',email:'template@test.invalid',password:'temporary-test-password'});
+    cookie=setup.headers.get('set-cookie')!.split(';')[0];
+  }
+  const path='/template-library/'+CIRI_TEMPLATE_IDS.stop;
+  const template=await(await request(path+'/editor')).json() as Template;
+  const layout=template.layout!;
+  for(const row of layout.rows)for(const cell of row.cells){
+    cell.text=cell.text.replace(/ - ULP \{\{ulp\}\}/g,'');
+  }
+  const {id:templateId,kind,title,version:expectedTemplateVersion}=template;
+  const {id:draftId,hash:proofHash,baseVersion,problems}=await(await request('/template-drafts','POST',{kind,title,layout,templateId,expectedTemplateVersion})).json();
+  assert.deepEqual(problems,[]);
+  const proof=await pdfItems(await(await request('/template-drafts/'+draftId+'/preview')).arrayBuffer());
+  assert.equal(proof.filter(item=>item.text.trim())[2].text,'UP3 CIREBON');
+  const active=await(await request('/templates/stop/activate','POST',{draftId,proofHash,baseVersion,confirmed:true})).json() as Template;
+  assert.equal(active.id,templateId);
+  assert(active.active);
+  assert(active.version>expectedTemplateVersion);
+  const live=await pdfItems(await(await request(path+'/preview')).arrayBuffer());
+  assert.equal(live.filter(item=>item.text.trim())[2].text,'UP3 CIREBON');
+});

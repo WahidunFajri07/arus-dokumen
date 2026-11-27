@@ -28,7 +28,7 @@ export function templateProblems(layout:LetterLayout,kind:'pt'|'stop') {
  const known=new Set<string>(MERGE_FIELDS.map(f=>f[0]));
  const original=originalLayoutKind(layout)===kind;
  const ciri=layout.format==='builtin'&&layout.sourceName===CIRI_FORM;
- const required=['perusahaan','unit_induk','up3','ulp',...(ciri?[]:['kantor']),'nomor_surat',...(original?['tanggal_terbilang','aktiva_lainnya']:[]),...(kind==='pt'?['nama_pembuat','jabatan_pembuat']:['nama_pihak_pertama','jabatan_pihak_pertama','nama_pihak_kedua','jabatan_pihak_kedua'])];
+ const required=['perusahaan','unit_induk','up3',...(ciri?[]:['kantor']),'nomor_surat',...(original?['tanggal_terbilang','aktiva_lainnya']:[]),...(kind==='pt'?['nama_pembuat','jabatan_pembuat']:['nama_pihak_pertama','jabatan_pihak_pertama','nama_pihak_kedua','jabatan_pihak_kedua'])];
  const hasDate=found.includes('tanggal_ba')||found.includes('tanggal_terbilang');
  const hasAssets=found.some(f=>f==='aktiva'||f==='aktiva_lainnya'||f==='rincian_phbtm'||f.startsWith('volume_')||f.startsWith('rincian_'));
  return [...new Set([...found.filter(f=>!known.has(f)).map(f=>`Isian {{${f}}} tidak dikenal.`),...required.filter(f=>!found.includes(f)).map(f=>`Tambahkan {{${f}}}.`),...(!hasDate?['Tambahkan {{tanggal_ba}} atau {{tanggal_terbilang}}.']:[]),...(!hasAssets?['Tambahkan rincian aktiva yang akan dicetak.']:[]),...(layout.titleCellId&&!printedTitleCell(layout)?.text.trim()?['Isi judul cetak di PDF.']:[]),...(/#REF!|#VALUE!|#FORMULA!/.test(content)?['Perbaiki error Excel pada isi template.']:[]),...(content.replace(/\{\{\s*[^{}]+?\s*\}\}/g,'').match(/\{\{|\}\}/)?['Ada penanda isian yang belum ditutup dengan benar.']:[])])];
