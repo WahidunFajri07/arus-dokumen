@@ -58,9 +58,13 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   await page.getByRole('button',{name:'Setujui 1 pekerjaan',exact:true}).click();
   await page.getByRole('button',{name:'Lanjut: penerbitan',exact:true}).click();
   await page.getByRole('button',{name:'Terbitkan 2 surat',exact:true}).click();
-  const download=page.getByRole('link',{name:'Unduh hasil (.zip)',exact:true});await expect(download).toBeVisible({timeout:20000});
-  const response=await page.request.get((await download.getAttribute('href'))!);expect(response.status()).toBe(200);expect((await response.body()).subarray(0,2).toString()).toBe('PK');
-  const jobId=(await download.getAttribute('href'))!.split('/')[3];
+  const download=page.getByRole('button',{name:'Unduh hasil (.zip)',exact:true});await expect(download).toBeVisible({timeout:20000});
+  await download.click();
+  const all=page.getByRole('link',{name:'Unduh semua',exact:true}),monthly=page.getByRole('link',{name:'Kelompokkan per bulan',exact:true});
+  await expect(all).toBeVisible();
+  await expect(monthly).toHaveAttribute('href',/\?layout=monthly$/);
+  const response=await page.request.get((await monthly.getAttribute('href'))!);expect(response.status()).toBe(200);expect((await response.body()).subarray(0,2).toString()).toBe('PK');
+  const jobId=(await all.getAttribute('href'))!.split('/')[3];
   await expect(page.getByRole('heading',{name:'Berita acara selesai dibuat.',exact:true})).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Langkah pembuatan dokumen'})).toHaveCount(0);
   await page.screenshot({path:'../docs/screenshots/07-hasil-proses.png',fullPage:true});
@@ -70,6 +74,8 @@ test('guided flow: companion import, targeted setup, asset review, approval and 
   const beforeDeletion=await(await page.request.get('/api/workspace')).json();
   const historyButton=page.getByRole('button',{name:'Hapus riwayat '+jobId.slice(0,8),exact:true});
   await historyButton.locator('xpath=ancestor::tr').getByRole('button',{name:'Detail',exact:true}).click();
+  await page.getByRole('button',{name:'Unduh ZIP lengkap',exact:true}).click();
+  await expect(page.getByRole('link',{name:'Kelompokkan per bulan',exact:true})).toHaveAttribute('href',/\?layout=monthly$/);
   const excel=page.getByRole('link',{name:'Unduh Excel',exact:true});
   const workbook=await page.request.get((await excel.getAttribute('href'))!);
   expect(workbook.headers()['content-type']).toContain('spreadsheetml.sheet');

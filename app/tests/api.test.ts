@@ -12,7 +12,10 @@ const scratch=mkdtempSync(path.join(tmpdir(),'arus-api-'));
 process.env.ARUS_DATA_DIR=scratch;
 process.env.ARUS_SAMPLE_ENABLED='1';
 const samplePath=path.join(scratch,'workbook-uji.xlsx');
-writeFileSync(samplePath,legacyWorkWorkbook());
+const sample=XLSX.read(legacyWorkWorkbook(),{type:'buffer'});
+XLSX.utils.sheet_add_aoa(sample.Sheets['Sheet1 (2)'],[['2026-02-02']],{origin:'O11'});
+XLSX.utils.sheet_add_aoa(sample.Sheets['Sheet1 (2)'],[['2026-03-02']],{origin:'O16'});
+writeFileSync(samplePath,XLSX.write(sample,{type:'buffer',bookType:'xlsx'}));
 process.env.ARUS_SAMPLE_FILE=samplePath;
 const {app}=await import('../server/api.ts');
 const {db}=await import('../server/store.ts');
@@ -92,14 +95,23 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   const parsed=await getDocument({data:bytes,useSystemFonts:true}).promise;
   assert.equal(parsed.numPages,1);const content=await(await parsed.getPage(1)).getTextContent();const printable=content.items.map((i:any)=>i.str).join(' ');
   assert.match(printable,/CIREBON/);assert.doesNotMatch(printable,/#REF!|#VALUE!|Sukabumi|Cibadak|DRAF|\bbaris \d+\s*\|/);await parsed.destroy();
-  const zip=await fetch(base+'/jobs/'+a.id+'/download',{headers:{Cookie:cookie}});assert.equal(zip.status,200);
-  const archive=XLSX.CFB.read(Buffer.from(await zip.arrayBuffer()),{type:'buffer'});
-  const files=archive.FullPaths as string[];
-  assert.equal(files.filter(name=>name.endsWith('.xlsx')).length,3);
-  assert.equal(files.filter(name=>name.endsWith('.pdf')).length,6);
-  const manifest=Buffer.from(XLSX.CFB.find(archive,'manifest.csv').content).toString('utf8');
-  assert.match(manifest,/nama_file_excel/);
-  for(const workbook of workbooks)assert(manifest.includes(workbook.name));
+  assert.deepEqual(Object.values(job.sourceFiles),['workbook-uji.xlsx']);
+  const archiveMonths=['Februari-2026','Maret-2026','Januari-2026'];
+  const expectedDocs=archiveMonths.flatMap((month,index)=>{
+    const work=works[index],stem=`${index+1}.${work.raw.wo}_${work.raw.customer}_${month}`;
+    return ['PDF/Pemasukan Tegangan/'+stem+'.pdf','PDF/BA STOP/'+stem+'.pdf','Excel/'+stem+'.xlsx']
+      .map(file=>({month,file}));
+  });
+  for(const layout of ['all','monthly']){
+    const url=base+'/jobs/'+a.id+'/download'+(layout==='monthly'?'?layout=monthly':'');
+    const zip=await fetch(url,{headers:{Cookie:cookie}});
+    assert.equal(zip.status,200);
+    assert.match(zip.headers.get('content-disposition')??'',/^attachment; filename="?BA_workbook-uji_2026\.zip"?$/);
+    const archive=XLSX.CFB.read(Buffer.from(await zip.arrayBuffer()),{type:'buffer'});
+    const files=(archive.FullPaths as string[]).filter(name=>!name.endsWith('/')&&!name.endsWith('/\u0001Sh33tJ5')).map(name=>name.replace(/^Root Entry\//,''));
+    assert.deepEqual(files.sort(),expectedDocs.map(({month,file})=>layout==='monthly'?month+'/'+file:file).sort());
+  }
+  assert.equal((await request('/jobs/'+a.id+'/download?layout=invalid')).res.status,400);
   const historyPlan=await ok('/jobs/history-preview','POST',{ids:[a.id]});
   const removed=await ok('/jobs/history','DELETE',{ids:[a.id],planHash:historyPlan.planHash,confirmed:true});
   assert.equal(removed.numbersReleased,6);

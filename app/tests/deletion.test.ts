@@ -113,6 +113,14 @@ test('deletion validates ownership and scope, and lets admins remove locked impo
   assert.equal((await request('/jobs/'+jobId+'/retry','POST',{})).status,409);
   const archived=await fetch(base+'/files/'+artifactId,{headers:{Cookie:adminCookie}});
   assert.equal(archived.status,200);assert.equal(await archived.text(),file);
+  const legacyWork={...works[1],supplement:{...works[1].supplement,datePT:'2026-02-01',numberPT:'001.BA-PT-UJI'}};
+  const legacyArchive={...job,created:now(),status:'succeeded',items:[{status:'succeeded',snapshot:{work:legacyWork}}]};
+  db.prepare('UPDATE jobs SET status=?,data=? WHERE id=?').run(legacyArchive.status,JSON.stringify(legacyArchive),jobId);
+  const archive=await fetch(base+'/jobs/'+jobId+'/download?layout=monthly',{headers:{Cookie:adminCookie}});
+  assert.equal(archive.status,200);
+  assert.match(archive.headers.get('content-disposition')??'',/BA_ADMIN_2026\.zip/);
+  const entries=XLSX.CFB.read(Buffer.from(await archive.arrayBuffer()),{type:'buffer'}).FullPaths as string[];
+  assert(entries.some(name=>name.includes('/Februari-2026/PDF/Pemasukan Tegangan/1.')&&name.endsWith('.pdf')));
   assert(db.prepare('SELECT id FROM reservations WHERE id=?').get(lockId));
 
   await ok('/admin/users','POST',{name:'ADMIN ULP UJI',email:'delete-scope@arus.test',password:'delete-test-password',roles:['admin'],units:['CIREBON KOTA']});

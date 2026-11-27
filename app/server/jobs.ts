@@ -1,14 +1,14 @@
 import { writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { User, Work, Mode, Kind } from '../shared/domain.ts';
-import { kinds, canAccess, validate, csvCell } from '../shared/domain.ts';
+import { kinds, canAccess, validate } from '../shared/domain.ts';
 import { db, id, now, hash, audit, records, getWork, approvalHash, snapshot, profileFor, templatesFor, transaction, dataDir } from './store.ts';
 import { renderPDF, type DocumentSnapshot } from './pdf.ts';
 import { renderExcel } from './excel.ts';
 import {checkSequenceClaims,numberOrganization} from './sequences.ts';
 
 type JobItem={snapshot:DocumentSnapshot;status:'pending'|'succeeded'|'failed';error?:string};
-export type Job={id:string;owner:string;created:string;status:string;mode:Mode;items:JobItem[];completed:number;total:number};
+export type Job={id:string;owner:string;created:string;status:string;mode:Mode;items:JobItem[];completed:number;total:number;sourceFiles?:Record<string,string>};
 const running=new Set<string>();
 type ArtifactFormat='pdf'|'xlsx';
 async function saveArtifact(job:Job,item:JobItem,kind:Mode,format:ArtifactFormat,render:()=>Promise<Buffer>) {
@@ -44,6 +44,11 @@ export function createJob(user:User, works:Work[],mode:Mode) {
   const job:Job={id:id(),owner:user.id,created:now(),status:'queued',mode,items:works.map(work=>({snapshot:{...snapshot(work,mode) as DocumentSnapshot,volumeFormat:'three-decimals'},status:'pending'})),completed:0,total:works.length*kinds(mode).length};
   transaction(()=> {
     if(works.some(work=>getWork(work.id)?.revision!==work.revision))throw new Error('Data pekerjaan berubah atau sudah dihapus. Muat ulang sebelum menerbitkan.');
+    const sourceFile=db.prepare('SELECT name FROM batches WHERE id=?');
+    job.sourceFiles=Object.fromEntries([...new Set(works.map(work=>work.batchId))].flatMap(batchId=>{
+      const batch=sourceFile.get(batchId) as {name:string}|undefined;
+      return batch?[[batchId,batch.name]]:[];
+    }));
     checkSequenceClaims(job.items.map(item=>item.snapshot.work),kinds(mode));
     db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?)').run(job.id,user.id,key,job.status,job.created,JSON.stringify(job));
     for(const work of works) for(const kind of kinds(mode)) {
@@ -95,17 +100,6 @@ export function runJob(jobId:string) {
     } finally {persist(job);running.delete(jobId);}
   });
   return true;
-}
-export function manifest(job:Job) {
-  const rows=[['record_id','sheet','baris','ULP','WO','jenis','nomor_BA','versi_template','nama_file','status_paket','alasan','nama_file_excel']];
-  const files=db.prepare('SELECT name FROM artifacts WHERE job_id=? AND record_id=? AND kind=? AND format=?');
-  for(const item of job.items) for(const kind of kinds(job.mode)) {
-    const w=item.snapshot.work;
-    const pdf=files.get(job.id,w.id,kind,'pdf') as {name:string}|undefined;
-    const excel=files.get(job.id,w.id,job.mode,'xlsx') as {name:string}|undefined;
-    rows.push([w.id,w.sourceSheet,String(w.sourceRow),String(w.raw.ulp),String(w.raw.wo),kind,kind==='pt'?w.supplement.numberPT:w.supplement.numberSTOP,String(item.snapshot.templates.find(t=>t.kind===kind)?.version),pdf?.name??'',item.status,item.error??'',excel?.name??'']);
-  }
-  return '\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
 }
 export function recoverJobs() {
   for(const row of db.prepare("SELECT id FROM jobs WHERE status IN ('queued','running')").all() as any[]) runJob(row.id);

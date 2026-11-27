@@ -16,7 +16,8 @@ import {sharedDataPlan} from './shared-data.ts';
 import {applySupplement} from '../shared/supplement-source.ts';
 import {requiredLetterFields} from '../shared/document-fields.ts';
 import { renderPDF, type DocumentSnapshot } from './pdf.ts';
-import { canRetryJob, createJob, getJob, jobAllowed, manifest, runJob } from './jobs.ts';
+import { canRetryJob, createJob, getJob, jobAllowed, runJob } from './jobs.ts';
+import {jobDownload} from './job-download.ts';
 import { previewDeletion, deleteImportedData } from './deletion.ts';
 import { completeImport } from './enrich.ts';
 import { canDeleteHistory, hiddenHistory, historyPreview, deleteHistory } from './history.ts';
@@ -375,16 +376,19 @@ app.get('/api/jobs/:id',wrap((req,res)=> {const job=getJob(String(req.params.id)
 app.get('/api/jobs/:id/download',wrap((req,res)=> {
   const job=getJob(String(req.params.id));if(!job||!jobAllowed(job,req.user))throw fail(404,'Job tidak ditemukan.');
   if(['queued','running'].includes(job.status))throw fail(409,'Job masih berjalan.');
-  const successfulIds=job.items.filter(i=>i.status==='succeeded').map(i=>i.snapshot.work.id);
-  if((db.prepare('SELECT record_id,path FROM artifacts WHERE job_id=?').all(job.id) as any[]).some(a=>successfulIds.includes(a.record_id)&&!existsSync(a.path)))throw fail(410,'Sebagian file telah melewati masa simpan. ZIP lengkap tidak tersedia; metadata tetap ada di riwayat.');
-  res.attachment(`BA_${job.id.slice(0,8)}_${job.status==='succeeded'?'lengkap':'hasil-berhasil'}.zip`);
-  const zip=archiver('zip',{zlib:{level:6}});zip.on('error',e=>res.destroy(e));zip.pipe(res);
-  zip.append(manifest(job),{name:'manifest.csv'});
-  for(const item of job.items.filter(i=>i.status==='succeeded')) {
-    const w=item.snapshot.work;
-    for(const artifact of db.prepare('SELECT * FROM artifacts WHERE job_id=? AND record_id=?').all(job.id,w.id) as any[]) if(existsSync(artifact.path))zip.file(artifact.path,{name:`${w.raw.wo}_${w.id.slice(0,8)}/${artifact.name}`});
-  }
-  audit(req.user.id,'job.downloaded',job.id);void zip.finalize();
+  const layout=z.enum(['all','monthly']).default('all').parse(req.query.layout);
+  const {name,files}=jobDownload(job,layout);
+  if(!files.length)throw fail(409,'Belum ada dokumen yang dapat diunduh.');
+  if(files.some(file=>!existsSync(file.path)))throw fail(410,'Sebagian file telah melewati masa simpan. ZIP lengkap tidak tersedia; metadata tetap ada di riwayat.');
+  res.attachment(name);
+  const zip=archiver('zip',{zlib:{level:6}});
+  zip.on('error',error=>res.destroy(error));
+  zip.on('warning',error=>res.destroy(error));
+  res.on('close',()=>{if(!res.writableFinished)zip.abort();});
+  zip.pipe(res);
+  for(const file of files)zip.file(file.path,{name:file.name});
+  audit(req.user.id,'job.downloaded',job.id,{layout});
+  void zip.finalize().catch(error=>res.destroy(error));
 }));
 app.get('/api/files/:id',wrap((req,res)=> {
   const row=db.prepare('SELECT * FROM artifacts WHERE id=?').get(String(req.params.id)) as any;

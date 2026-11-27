@@ -53,3 +53,9 @@
   .selection-footer > div > span, .selection-footer .button-primary { grid-column: 1 / -1; }
   .selection-footer > div > .button { margin-top: 0; }
 }
+
+.zip-download{display:grid;justify-items:start;gap:8px;max-width:100%}
+.zip-download-options:not([hidden]){display:flex;flex-wrap:wrap;gap:7px}
+.modal-footer>.button-group:has(.zip-download){align-items:flex-start;flex-wrap:wrap}
+.process-result-actions{align-items:flex-start}
+@media(max-width:760px){.process-result-actions .zip-download,.process-result-actions .zip-download-options{width:100%}}
