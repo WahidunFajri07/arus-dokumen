@@ -20,6 +20,7 @@ const {db,records,getWork,snapshot,templates,getTemplateById,saveTemplate}=await
 const {inspectBook,commitImport}=await import('../server/importer.ts');
 const {renderPDF}=await import('../server/pdf.ts');
 const {renderExcel}=await import('../server/excel.ts');
+const {sampleSnapshot}=await import('../server/master-samples.ts');
 const {recoverVolumeSources}=await import('../server/recover-volume-sources.ts');
 const {recoverCiriGardu}=await import('../server/recover-ciri-gardu.ts');
 const {checkSequenceClaims}=await import('../server/sequences.ts');
@@ -101,6 +102,30 @@ async function pdfLayout(data:ArrayBuffer|Uint8Array,readLines=false) {
 async function pdfItems(data:ArrayBuffer|Uint8Array) {
   return (await pdfLayout(data)).items;
 }
+
+test('BA STOP emphasizes both party labels inline in PDF and Excel',async()=>{
+  const template=getTemplateById(CIRI_TEMPLATE_IDS.stop)!;
+  const sample=sampleSnapshot(template);
+  const pdf=await getDocument({data:new Uint8Array(await renderPDF(sample,'stop',true)),useSystemFonts:true}).promise;
+  try {
+    const page=await pdf.getPage(1);
+    await page.getOperatorList();
+    const {items}=await page.getTextContent();
+    const textItems=items.filter(item=>'str' in item).filter(item=>item.str.trim());
+    const start=textItems.findIndex(item=>item.str.trim()==='1.');
+    const clause=textItems.slice(start,start+9);
+    const parties=clause.filter(item=>/^PIHAK (?:PERTAMA|KEDUA)$/.test(item.str.trim()));
+    assert.deepEqual(parties.map(item=>item.str.trim()),['PIHAK PERTAMA','PIHAK KEDUA','PIHAK KEDUA','PIHAK PERTAMA']);
+    for(const item of parties)assert.match(page.commonObjs.get(item.fontName).name,/BoldItalic|BoldOblique/);
+    for(const item of clause.slice(0,7))assert.equal(item.transform[5],clause[0].transform[5]);
+  } finally {await pdf.destroy();}
+  const sheet=XLSX.read(await renderExcel(sample,'stop')).Sheets['BA STOP'];
+  const clause=Object.values(sheet).filter(cell=>typeof cell.v==='string'&&/^\s*(?:1\. PIHAK PERTAMA|PIHAK PERTAMA atas aktiva)/.test(cell.v));
+  assert.equal(clause.length,2);
+  const formatted=clause.map(cell=>cell.h).join('');
+  assert.deepEqual([...formatted.matchAll(/<b><i>(PIHAK (?:PERTAMA|KEDUA))/g)].map(match=>match[1]),
+    ['PIHAK PERTAMA','PIHAK KEDUA','PIHAK KEDUA','PIHAK PERTAMA']);
+});
 
 test('CIRI FIX resolves source rows and publishes the two mapped letters',async()=>{
   const setup=await request('/auth/setup','POST',{name:'Operator CIRI UJI',email:'ciri@test.invalid',password:'temporary-test-password'});

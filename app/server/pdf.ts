@@ -9,6 +9,7 @@ import {usesCiriSource} from '../shared/ciri-fix.ts';
 import {unrepresentedAssets} from '../shared/template-fit.ts';
 import {templateFields} from '../shared/document-fields.ts';
 import {formatAssetVolume,type VolumeFormat} from '../shared/volume-display.ts';
+import {stopPartyClauseRuns} from './stop-party-clause.ts';
 
 export type DocumentSnapshot = { work: Work; profile: Profile; templates: Template[]; mode: string; volumeFormat?: VolumeFormat };
 const SIGNATURE_LINE_WIDTH=96;
@@ -61,6 +62,15 @@ function drawSignatureLine(doc:PDFKit.PDFDocument,x:number,y:number,width:number
   doc.save().lineWidth(0.85).moveTo(left,y).lineTo(left+SIGNATURE_LINE_WIDTH,y).stroke().restore();
 }
 
+function drawStopPartyClause(doc:PDFKit.PDFDocument,runs:NonNullable<ReturnType<typeof stopPartyClauseRuns>>,font:string,emphasisFont:string,x:number,y:number,options:PDFKit.Mixins.TextOptions) {
+  for(const [index,run] of runs.entries()){
+    const textOptions={...options,continued:index<runs.length-1};
+    doc.font(run.emphasized?emphasisFont:font);
+    if(index===0)doc.text(run.text,x,y,textOptions);
+    else doc.text(run.text,textOptions);
+  }
+}
+
 export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=false): Promise<Buffer> {
   const {work, profile,templates}=snapshot, s=work.supplement;
   const chosen=templates.find(t=>t.kind===kind);
@@ -73,6 +83,10 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   const regular=process.env.ARUS_FONT_REGULAR || (existsSync('C:/Windows/Fonts/times.ttf')?'C:/Windows/Fonts/times.ttf':existsSync('/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf')?'/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf':'Times-Roman');
   const bold=process.env.ARUS_FONT_BOLD || (existsSync('C:/Windows/Fonts/timesbd.ttf')?'C:/Windows/Fonts/timesbd.ttf':existsSync('/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf')?'/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf':'Times-Bold');
   doc.registerFont('Body',regular).registerFont('Strong',bold);
+  if(kind==='stop'){
+    const boldItalic=existsSync('C:/Windows/Fonts/timesbi.ttf')?'C:/Windows/Fonts/timesbi.ttf':existsSync('/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf')?'/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf':'Times-BoldItalic';
+    doc.registerFont('StrongItalic',boldItalic);
+  }
   const width=doc.page.width-90;
   const body=(v:string,options:Record<string,unknown>={})=> {doc.font('Body').fontSize(10).text(v,{width,lineGap:2,...options});};
   const gap=(points=8)=>{doc.y+=points;};
@@ -82,6 +96,7 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     const sans=custom.fontFamily==='sans';
     if(sans){doc.registerFont('SourceBody',existsSync('C:/Windows/Fonts/arial.ttf')?'C:/Windows/Fonts/arial.ttf':'Helvetica');doc.registerFont('SourceStrong',existsSync('C:/Windows/Fonts/arialbd.ttf')?'C:/Windows/Fonts/arialbd.ttf':'Helvetica-Bold');doc.registerFont('SourceItalic',existsSync('C:/Windows/Fonts/ariali.ttf')?'C:/Windows/Fonts/ariali.ttf':'Helvetica-Oblique');doc.registerFont('SourceStrongItalic',existsSync('C:/Windows/Fonts/arialbi.ttf')?'C:/Windows/Fonts/arialbi.ttf':'Helvetica-BoldOblique');}
     const bodyFont=sans?'SourceBody':'Body',strongFont=sans?'SourceStrong':'Strong';
+    const emphasisFont=sans?'SourceStrongItalic':'StrongItalic';
     const cellFont=(cell:TemplateCell)=>cell.italic&&sans?(cell.bold?'SourceStrongItalic':'SourceItalic'):cell.bold?strongFont:bodyFont;
     const problems=templateProblems(custom,kind);if(final&&problems.length){doc.end();await done;throw new Error(problems.join(' '));}
     const values=mergeValues(snapshot,kind);
@@ -109,7 +124,8 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
         }
         const field=nameFields.get(cell);
         const options={width:w,lineGap:field?1+SIGNATURE_EXTRA_SPACE:1,align:cell.align||'left'};
-        const height=doc.heightOfString(value,options)+3;
+        const clause=kind==='stop'?stopPartyClauseRuns(value):undefined;
+        const height=(clause?doc.font(emphasisFont):doc).heightOfString(value,options)+3;
         let printed=value,lineOffset:number|undefined;
         if(field){
           const [nameLine,...rest]=cell.text.split('\n');
@@ -117,16 +133,19 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
           printed=[name,...rest.map(line=>fillMergeText(line,values))].join('\n');
           lineOffset=doc.heightOfString(name,options)-1;
         }
-        content.push({cell,value,printed,w,size,height,lineOffset,options});
+        content.push({cell,value,printed,w,size,height,lineOffset,options,clause});
       }
       const height=Math.max(row.height,...content.map(c=>c.height));
       if(top+height>doc.page.height-43){doc.addPage();top=38;}
-      for(const {cell,value,printed,w,size,lineOffset,options} of content){
+      for(const {cell,value,printed,w,size,lineOffset,options,clause} of content){
         if(final&&/\[[^\]]*belum (?:diisi|diverifikasi)\]|#REF!|#VALUE!|\{\{|\}\}/.test(value)){
           doc.end();await done;throw new Error('V-15: Isian template belum lengkap atau mengandung error.');
         }
         const x=45+cell.x*width+2;
-        doc.font(cellFont(cell)).fontSize(size).text(printed,x,top,{...options,underline:lineOffset===undefined&&!!cell.underline});
+        const textOptions={...options,underline:lineOffset===undefined&&!!cell.underline};
+        doc.fontSize(size);
+        if(clause)drawStopPartyClause(doc,clause,cellFont(cell),emphasisFont,x,top,textOptions);
+        else doc.font(cellFont(cell)).text(printed,x,top,textOptions);
         if(lineOffset!==undefined)drawSignatureLine(doc,x,top+lineOffset,w,cell.align);
       }
       top+=height;
@@ -160,7 +179,9 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     gap();
     body(`Telah mengadakan Serah Terima Operasi Pengusahaan (STOP) bagian pekerjaan ${fallback(work.raw.description)} (${fallback(work.raw.customer)}) pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}.`);
     gap();
-    body('1. PIHAK PERTAMA menyerahkan kepada PIHAK KEDUA dan PIHAK KEDUA menerima dari PIHAK PERTAMA atas aktiva-aktiva:');
+    const clause=stopPartyClauseRuns('1. PIHAK PERTAMA menyerahkan kepada PIHAK KEDUA dan PIHAK KEDUA menerima dari PIHAK PERTAMA atas aktiva-aktiva:')!;
+    doc.fontSize(10);
+    drawStopPartyClause(doc,clause,'Body','StrongItalic',doc.x,doc.y,{width,lineGap:2});
   }
   bodyGap(7);
   const phbtm=['LBS','TP','CB','VT metering'];

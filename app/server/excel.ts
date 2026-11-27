@@ -6,6 +6,7 @@ import {fillMergeText,mergeValues} from './merge-values.ts';
 import type {DocumentSnapshot} from './pdf.ts';
 import {editableTemplate} from './template-editor.ts';
 import {formatAssetVolume,usesThreeDecimalVolume} from '../shared/volume-display.ts';
+import {stopPartyClauseRuns} from './stop-party-clause.ts';
 
 const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -91,7 +92,12 @@ function worksheet(snapshot:DocumentSnapshot,kind:Kind,styles:ReturnType<typeof 
    height=Math.max(height,lines*(size+3)+2);
    const style=styles.cell(cell,font,quantity!==undefined,quantity?.threeDecimals);
    if(quantity!==undefined)return `<c r="${address}" s="${style}"><v>${quantity.value}</v></c>`;
-   return `<c r="${address}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`;
+   const runs=kind==='stop'?stopPartyClauseRuns(value):undefined;
+   const textNode=(text:string)=>`<t xml:space="preserve">${xmlText(text)}</t>`;
+   const content=runs?runs.map(({text,emphasized})=>
+    `<r><rPr><rFont val="${font}"/>${emphasized||cell.bold?'<b/>':''}${emphasized||cell.italic?'<i/>':''}${cell.underline?'<u/>':''}<sz val="${size}"/></rPr>${textNode(text)}</r>`
+   ).join(''):textNode(value);
+   return `<c r="${address}" s="${style}" t="inlineStr"><is>${content}</is></c>`;
   });
   return `<row r="${r+1}" ht="${Math.min(409,Math.max(1,height))}" customHeight="1">${rowCells.join('')}</row>`;
  });
