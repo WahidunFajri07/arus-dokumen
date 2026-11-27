@@ -12,6 +12,7 @@ import {ProcessTemplates} from './process-templates';
 import {SetupSummary} from './setup-summary';
 import {CorrectionList,type CorrectionFilter} from './correction-list';
 import {assetConfirmationProblems} from '../../shared/asset-scope';
+import {formatAssetVolume} from '../../shared/volume-display';
 
 import {CIRI_FIX,allowsNoInstalledAssets,usesCiriSource} from '../../shared/ciri-fix';
 
@@ -203,7 +204,7 @@ function AssetReview({works,mode,close,edit,refresh,notify}:{works:WorkView[];mo
       <label className="checkbox-label"><input type="checkbox" checked={checked} disabled={busy} onChange={e=>setAcknowledged(e.target.checked?readyKey:'')}/><span>Saya telah memeriksa jenis, volume, dan rincian aktiva untuk {ready.length} pekerjaan yang siap dikonfirmasi.</span></label>
       <div className="workflow-asset-review">{ready.map(w=><article key={w.id}>
         <header><strong>{w.raw.wo}</strong><span>{workLabel(w)}</span></header>
-        {w.assets.filter(a=>a.state==='present').map(a=><div key={a.type}><span>{a.type}</span><strong>{formatVolume(a.quantity)} {a.unit}{a.transformers?.map(t=>` · ${t.quantity} × ${formatVolume(t.capacity)} kVA`).join('')}{a.detail?' · '+a.detail:''}</strong></div>)}
+        {w.assets.filter(a=>a.state==='present').map(a=><div key={a.type}><span>{a.type}</span><strong>{formatAssetVolume(w,a)} {a.unit}{a.transformers?.map(t=>` · ${t.quantity} × ${formatVolume(t.capacity)} kVA`).join('')}{a.detail?' · '+a.detail:''}</strong></div>)}
       </article>)}</div>
     </>}
   </Modal>;

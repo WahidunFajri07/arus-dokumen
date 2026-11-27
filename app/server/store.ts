@@ -55,7 +55,10 @@ export function saveTemplate(template:Template,asDefault=false) {const next={...
 export function nextTemplateVersion(kind:Template['kind']) {return Math.max(0,...templateOptions().filter(t=>t.kind===kind).map(t=>t.version))+1;}
 export function profileFor(work: Work): Profile | undefined { return profiles().find(p=>p.ulp===work.raw.ulp); }
 export function snapshot(work: Work, mode: string) { return { work:{...work,approval:null,submitted:false},profile:profileFor(work),templates:templatesFor(work).map(({profileSuggestions,...template})=>template),mode }; }
-export function approvalHash(work: Work, mode: string) { return hash(JSON.stringify(snapshot(work,mode))); }
+export function approvalHash(work: Work, mode: string) {
+  const {volumeSources,...record}=work;
+  return hash(JSON.stringify(snapshot(record,mode)));
+}
 export function transaction<T>(fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try { const result=fn(); db.exec('COMMIT'); return result; } catch(error) { db.exec('ROLLBACK'); throw error; }

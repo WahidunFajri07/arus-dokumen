@@ -41,7 +41,7 @@ export function createJob(user:User, works:Work[],mode:Mode) {
   const key=hash(JSON.stringify({mode,records:works.map(w=>[w.id,w.revision,w.approval?.hash]).sort()}));
   const existing=db.prepare('SELECT id FROM jobs WHERE key=?').get(key) as any;
   if(existing) {const job=getJob(existing.id)!;const restored=db.prepare('DELETE FROM job_history_hidden WHERE user_id=? AND job_id=?').run(user.id,job.id);if(restored.changes)audit(user.id,'history.restored',job.id,{reason:'generation_requested'});if(['failed','partial_failed'].includes(job.status)) runJob(job.id);return job;}
-  const job:Job={id:id(),owner:user.id,created:now(),status:'queued',mode,items:works.map(work=>({snapshot:snapshot(work,mode) as DocumentSnapshot,status:'pending'})),completed:0,total:works.length*kinds(mode).length};
+  const job:Job={id:id(),owner:user.id,created:now(),status:'queued',mode,items:works.map(work=>({snapshot:{...snapshot(work,mode) as DocumentSnapshot,volumeFormat:'three-decimals'},status:'pending'})),completed:0,total:works.length*kinds(mode).length};
   transaction(()=> {
     if(works.some(work=>getWork(work.id)?.revision!==work.revision))throw new Error('Data pekerjaan berubah atau sudah dihapus. Muat ulang sebelum menerbitkan.');
     checkSequenceClaims(works,kinds(mode));
@@ -80,8 +80,10 @@ export function runJob(jobId:string) {
           continue;
         }
         try {
-          for(const kind of kinds(job.mode))await saveArtifact(job,item,kind,'pdf',()=>renderPDF(item.snapshot,kind,true));
-          await saveArtifact(job,item,job.mode,'xlsx',()=>renderExcel(item.snapshot,job.mode));
+          const {snapshot}=item;
+          const document:DocumentSnapshot={...snapshot,volumeFormat:snapshot.volumeFormat??(snapshot.work.volumeSources?'source':'legacy')};
+          for(const kind of kinds(job.mode))await saveArtifact(job,item,kind,'pdf',()=>renderPDF(document,kind,true));
+          await saveArtifact(job,item,job.mode,'xlsx',()=>renderExcel(document,job.mode));
           item.status='succeeded';delete item.error;
         } catch(error) {item.status='failed';item.error=error instanceof Error?error.message:'Render gagal.';}
         job.completed=(db.prepare("SELECT COUNT(*) AS n FROM artifacts WHERE job_id=? AND format='pdf'").get(job.id) as {n:number}).n;

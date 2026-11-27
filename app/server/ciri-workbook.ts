@@ -1,8 +1,9 @@
 import * as XLSX from 'xlsx';
 import {CIRI_FIX, ciriNumber, ciriSignerTitles} from '../shared/ciri-fix.ts';
-import {numberValue, text, type RawWork, type Work} from '../shared/domain.ts';
+import {numberValue, text, type RawWork, type Work,type VolumeSources} from '../shared/domain.ts';
 import {normalizeHeader, type ImportHeader, type ImportMapping} from '../shared/import-mapping.ts';
 import {applySupplement} from '../shared/supplement-source.ts';
+import {workbookVolume} from './workbook-volumes.ts';
 
 const assetColumns = {
   SUTR:'SUTR', SUTM:'SUTM', SKTM:'SKTM', 'SLTM INDOOR':'SLTM INDOOR', LBS:'LBS', TP:'TP', CB:'CB',
@@ -65,10 +66,22 @@ function sourceQuantity(cell: XLSX.CellObject | undefined) {
   return text(cell.v)==='-'?0:numberValue(cell.v);
 }
 
+export function ciriVolumeSources(sheet:XLSX.WorkSheet,row:number,columns:ReadonlyMap<string,string>,assets:Work['assets']):VolumeSources {
+  const result:VolumeSources={};
+  for(const [label,type] of Object.entries(assetColumns)){
+    const column=columns.get(label),unit=assets.find(asset=>asset.type===type)?.unit;
+    if(!column||!unit)continue;
+    const source=workbookVolume(sheet[column+row],unit);
+    if(source)result[type]=source;
+  }
+  return result;
+}
+
 export function applyCiriWorkbook(work:Work, sheet:XLSX.WorkSheet, input:NonNullable<ReturnType<typeof ciriInput>>, mapping:ImportMapping, detail?:Detail) {
   const {raw,sourceRow:row,sourceSheet}=work;
   const source=(column:string|undefined)=>({kind:'excel' as const,label:`Excel: ${sourceSheet}, ${column?column+row:'baris '+row}`});
   work.sourceFormat=CIRI_FIX;
+  work.volumeSources=ciriVolumeSources(sheet,row,input.columns,work.assets);
   const date=text(raw.startDate),number=ciriNumber(raw);
   if(date)applySupplement(work,{datePT:date,dateSTOP:date},source(mapping.startDate));
   if(number)applySupplement(work,{numberPT:number,numberSTOP:number},{kind:'excel',label:`Excel: ${sourceSheet}, NO, ULP dan tanggal baris ${row}`});

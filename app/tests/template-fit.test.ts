@@ -52,7 +52,7 @@ test('only relevant unknown assets block; JTM and transformers require explicit 
   w.raw.trafo100=0;
   const extra={...pt,layout:layout('pt','{{rincian_sutr}}\n{{aktiva_lainnya}}')};
   w.assets.find(a=>a.type==='SUTM')!.state='present';w.assets.find(a=>a.type==='SUTM')!.quantity=.2;
-  const values=mergeValues({...snapshot,templates:[extra]},'pt',d=>d);assert.match(values.aktiva_lainnya,/SUTM : 0,2 KMS/);await renderPDF({...snapshot,templates:[extra]},'pt',true);
+  const values=mergeValues({...snapshot,templates:[extra]},'pt',d=>d);assert.match(values.aktiva_lainnya,/SUTM : 0,200 KMS/);await renderPDF({...snapshot,templates:[extra]},'pt',true);
 });
 
 test('minimum WO import can use a matching template and publish without unrelated fields or thirteen separate asset checks',async()=>{

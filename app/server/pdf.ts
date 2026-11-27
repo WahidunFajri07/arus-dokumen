@@ -8,8 +8,9 @@ import {assetConfirmationProblems,relevantAssetTypes} from '../shared/asset-scop
 import {usesCiriSource} from '../shared/ciri-fix.ts';
 import {unrepresentedAssets} from '../shared/template-fit.ts';
 import {templateFields} from '../shared/document-fields.ts';
+import {formatAssetVolume,type VolumeFormat} from '../shared/volume-display.ts';
 
-export type DocumentSnapshot = { work: Work; profile: Profile; templates: Template[]; mode: string };
+export type DocumentSnapshot = { work: Work; profile: Profile; templates: Template[]; mode: string; volumeFormat?: VolumeFormat };
 export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=false): Promise<Buffer> {
   const {work, profile,templates}=snapshot, s=work.supplement;
   const chosen=templates.find(t=>t.kind===kind);
@@ -36,10 +37,28 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     let top=38;
     for(const row of custom.rows){
       if(row.cells.length===1&&row.cells[0].text==='{{aktiva_lainnya}}'&&!values.aktiva_lainnya)continue;
-      const content=row.cells.map(cell=>{const value=fillMergeText(cell.text,values);const w=Math.max(12,cell.width*width-4);doc.font(cellFont(cell)).fontSize(cell.size||10);return {cell,value,w,height:doc.heightOfString(value,{width:w,lineGap:1})+3};});
+      const content=[];
+      for(let i=0;i<row.cells.length;i++){
+        const cell=row.cells[i];
+        let value=fillMergeText(cell.text,values),w=Math.max(12,cell.width*width-4),size=cell.size||10;
+        doc.font(cellFont(cell)).fontSize(size);
+        const numericVolume=/^\{\{\s*volume_\w+\s*\}\}$/.test(cell.text.trim())&&/^\d[\d.,]*(?:e[+-]?\d+)?$/i.test(value);
+        if(snapshot.volumeFormat!=='legacy'&&numericVolume&&doc.widthOfString(value)>w){
+          // Fit a long quantity with its adjacent unit in the same line when the form has room.
+          const unit=row.cells[i+1];
+          if(unit&&unit.x>cell.x&&/^(KMS|KM|M|SET|BUAH|BH|UNIT)$/i.test(unit.text.trim())){
+            const available=(Math.min(unit.x+unit.width,row.cells[i+2]?.x??1)-cell.x)*width-4;
+            const combined=`${value} ${unit.text.trim()}`;
+            if(doc.widthOfString(combined)<=available){value=combined;w=available;i++;}
+          }
+          const required=doc.widthOfString(value);
+          if(required>w){size=Math.max(6,size*(w-1)/required);doc.fontSize(size);}
+        }
+        content.push({cell,value,w,size,height:doc.heightOfString(value,{width:w,lineGap:1})+3});
+      }
       const height=Math.max(row.height,...content.map(c=>c.height));
       if(top+height>doc.page.height-43){doc.addPage();top=38;}
-      for(const {cell,value,w} of content){if(final&&/\[[^\]]*belum (?:diisi|diverifikasi)\]|#REF!|#VALUE!|\{\{|\}\}/.test(value)){doc.end();await done;throw new Error('V-15: Isian template belum lengkap atau mengandung error.');}doc.font(cellFont(cell)).fontSize(cell.size||10).text(value,45+cell.x*width+2,top,{width:w,lineGap:1,align:cell.align||'left',underline:cell.underline||false});}
+      for(const {cell,value,w,size} of content){if(final&&/\[[^\]]*belum (?:diisi|diverifikasi)\]|#REF!|#VALUE!|\{\{|\}\}/.test(value)){doc.end();await done;throw new Error('V-15: Isian template belum lengkap atau mengandung error.');}doc.font(cellFont(cell)).fontSize(size).text(value,45+cell.x*width+2,top,{width:w,lineGap:1,align:cell.align||'left',underline:cell.underline||false});}
       top+=height;
     }
     const count=doc.bufferedPageRange().count;
@@ -80,8 +99,8 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
   const types=[...base,...work.assets.filter(a=>a.state==='present'&&!base.includes(a.type)&&!(kind==='pt'&&phbtm.includes(a.type))).map(a=>a.type)].filter(type=>type==='PHBTM'?phbtm.some(t=>work.assets.some(a=>a.type===t&&a.state==='present')):work.assets.some(a=>a.type===type&&a.state==='present')||relevant.has(type));
   for(const type of types) {
     const asset=work.assets.find(a=>a.type===type);
-    let value=asset?.state==='na'?'-':asset?.state==='present'?`${formatVolume(asset.quantity)} ${asset.unit}`:'[belum diverifikasi]';
-    if(type==='PHBTM')value=phbtm.map(component=>{const a=work.assets.find(v=>v.type===component);return `${component} ${a?.state==='na'?'-':a?.state==='present'?formatVolume(a.quantity)+' '+a.unit+(a.detail?' ('+a.detail+')':''):'[belum diverifikasi]'}`;}).join(' / ');
+    let value=asset?.state==='na'?'-':asset?.state==='present'?`${formatAssetVolume(work,asset,snapshot.volumeFormat)} ${asset.unit}`:'[belum diverifikasi]';
+    if(type==='PHBTM')value=phbtm.map(component=>{const a=work.assets.find(v=>v.type===component);return `${component} ${a?.state==='na'?'-':a?.state==='present'?formatAssetVolume(work,a,snapshot.volumeFormat)+' '+a.unit+(a.detail?' ('+a.detail+')':''):'[belum diverifikasi]'}`;}).join(' / ');
     if(asset?.state==='present'&&asset.transformers?.length) value+=' / '+asset.transformers.map(t=>`${t.quantity} x ${formatVolume(t.capacity)} kVA`).join('; ');
     if(asset?.state==='present'&&asset.detail) value+=' / '+asset.detail;
     const y=doc.y;

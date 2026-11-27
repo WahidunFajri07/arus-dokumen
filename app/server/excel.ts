@@ -5,6 +5,7 @@ import {TEMPLATE_ASSETS,type TemplateCell,type TemplateRow} from '../shared/temp
 import {fillMergeText,mergeValues} from './merge-values.ts';
 import type {DocumentSnapshot} from './pdf.ts';
 import {editableTemplate} from './template-editor.ts';
+import {formatAssetVolume,usesThreeDecimalVolume} from '../shared/volume-display.ts';
 
 const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -19,16 +20,17 @@ function workbookStyles() {
  const fonts=['<font><sz val="10"/><name val="Arial"/></font>'];
  const formats=['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
  return {
-  cell(cell:TemplateCell,fontFamily:string,numeric:boolean) {
+  cell(cell:TemplateCell,fontFamily:string,numeric:boolean,threeDecimals=false) {
    const font=`<font>${cell.bold?'<b/>':''}${cell.italic?'<i/>':''}${cell.underline?'<u/>':''}<sz val="${cell.size??10}"/><name val="${fontFamily}"/></font>`;
    if(!fonts.includes(font))fonts.push(font);
    const align=numeric?'right':cell.align??'left';
-   const format=`<xf numFmtId="0" fontId="${fonts.indexOf(font)}" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="${align}" vertical="top" wrapText="1"/></xf>`;
+   const format=`<xf numFmtId="${threeDecimals?164:0}" fontId="${fonts.indexOf(font)}" fillId="0" borderId="0" xfId="0" ${threeDecimals?'applyNumberFormat="1" ':''}applyFont="1" applyAlignment="1"><alignment horizontal="${align}" vertical="top" wrapText="1"/></xf>`;
    if(!formats.includes(format))formats.push(format);
    return formats.indexOf(format);
   },
   xml() {
    return `<styleSheet xmlns="${main}">
+    <numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/></numFmts>
     <fonts count="${fonts.length}">${fonts.join('')}</fonts>
     <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
     <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
@@ -46,10 +48,10 @@ function worksheet(snapshot:DocumentSnapshot,kind:Kind,styles:ReturnType<typeof 
  const values=mergeValues(snapshot,kind);
  const font=layout.fontFamily==='sans'?'Arial':'Times New Roman';
  const present=snapshot.work.assets.filter(a=>a.state==='present');
- const quantities=new Map<string,number>();
+ const quantities=new Map<string,{value:number;threeDecimals:boolean}>();
  for(const [key,type] of TEMPLATE_ASSETS) {
-  const amount=present.find(asset=>asset.type===type)?.quantity;
-  if(typeof amount==='number'&&values['volume_'+key]===formatVolume(amount))quantities.set('volume_'+key,amount);
+  const asset=present.find(asset=>asset.type===type);
+  if(asset?.quantity!=null&&values['volume_'+key]===formatAssetVolume(snapshot.work,asset,snapshot.volumeFormat))quantities.set('volume_'+key,{value:asset.quantity,threeDecimals:usesThreeDecimalVolume(asset.unit,snapshot.volumeFormat)});
  }
  const rows=layout.rows.flatMap<TemplateRow>(row=>{
   if(row.cells.length!==1)return [row];
@@ -58,8 +60,8 @@ function worksheet(snapshot:DocumentSnapshot,kind:Kind,styles:ReturnType<typeof 
   return present.map((asset,index)=>{
    const quantityKey='asset_quantity_'+index;
    const capacity=asset.transformers?.map(t=>`${t.quantity} x ${formatVolume(t.capacity)} kVA`).join('; ');
-   if(asset.quantity!==null)quantities.set(quantityKey,asset.quantity);
-   values[quantityKey]=formatVolume(asset.quantity);
+   if(asset.quantity!==null)quantities.set(quantityKey,{value:asset.quantity,threeDecimals:usesThreeDecimalVolume(asset.unit,snapshot.volumeFormat)});
+   values[quantityKey]=formatAssetVolume(snapshot.work,asset,snapshot.volumeFormat);
    return {height:15,cells:[
     {id:'asset-name',text:asset.type,x:0,width:.27},
     {id:'asset-volume',text:`{{${quantityKey}}}`,x:.27,width:.10},
@@ -82,14 +84,14 @@ function worksheet(snapshot:DocumentSnapshot,kind:Kind,styles:ReturnType<typeof 
    if(end>start)merges.push(address+':'+utils.encode_cell({r,c:end}));
    const field=cell.text.trim().match(/^\{\{\s*([^{}]+?)\s*\}\}$/)?.[1];
    const quantity=field===undefined?undefined:quantities.get(field);
-   const value=quantity??fillMergeText(cell.text,values);
+   const value=quantity&&!quantity.threeDecimals?String(quantity.value):fillMergeText(cell.text,values);
    const size=cell.size??10;
    const characters=Math.max(1,Math.floor(((end-start+1)*10.9-3)/(size*.66)));
-   const lines=String(value).split('\n').reduce((count,line)=>count+Math.max(1,Math.ceil(line.length/characters)),0);
+   const lines=value.split('\n').reduce((count,line)=>count+Math.max(1,Math.ceil(line.length/characters)),0);
    height=Math.max(height,lines*(size+3)+2);
-   const style=styles.cell(cell,font,quantity!==undefined);
-   if(quantity!==undefined)return `<c r="${address}" s="${style}"><v>${quantity}</v></c>`;
-   return `<c r="${address}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlText(String(value))}</t></is></c>`;
+   const style=styles.cell(cell,font,quantity!==undefined,quantity?.threeDecimals);
+   if(quantity!==undefined)return `<c r="${address}" s="${style}"><v>${quantity.value}</v></c>`;
+   return `<c r="${address}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`;
   });
   return `<row r="${r+1}" ht="${Math.min(409,Math.max(1,height))}" customHeight="1">${rowCells.join('')}</row>`;
  });

@@ -20,6 +20,7 @@ export const SOURCE_FIELDS = [
 export type SourceField = typeof SOURCE_FIELDS[number][0];
 export type RawWork = Record<SourceField, string | number | null>;
 export type Asset = { type: string; state: 'unknown' | 'present' | 'na'; quantity: number | null; unit: string; detail: string; transformers?: { quantity: number; capacity: number }[] };
+export type VolumeSources = Record<string,{quantity:number;unit:string;display:string}>;
 export type Supplement = {
   datePT: string; dateSTOP: string; numberPT: string; numberSTOP: string;
   spkFull: string; supervisorTitle: string; makerName: string; makerTitle: string;
@@ -37,6 +38,7 @@ export type Work = {
   id: string; batchId: string; sourceRow: number; sourceSheet: string; sourceHash: string;
   sourceFormat?: typeof CIRI_FIX;
   raw: RawWork; sourceRaw?: RawWork; supplement: Supplement; supplementSources?:Partial<Record<keyof Supplement,SupplementSource>>; assets: Asset[]; assetsConfirmed: boolean;
+  volumeSources?: VolumeSources;
   noInstalledAssets?: boolean;
   reviews: Record<string, Review>; revision: number; submitted: boolean; approval: Approval | null;
   numbering?: Partial<Record<Kind,{number:string;sequence:number}>>;

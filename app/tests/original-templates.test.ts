@@ -31,7 +31,7 @@ test('two new ASLI built-ins preserve source blocks, render complete one-page fo
   const changed=structuredClone(t);changed.layout!.rows[4].cells[0].text+=' DISESUAIKAN';assert.equal(templateSourceMark(changed),undefined);
  }
  const pt=originals.find(t=>t.kind==='pt')!,snapshot=sampleSnapshot(pt),extra=snapshot.work.assets.find(a=>a.type==='SKTM')!;extra.state='present';extra.quantity=.25;
- const extended=await getDocument({data:new Uint8Array(await renderPDF(snapshot,'pt',true)),useSystemFonts:true}).promise;const extendedText=(await(await extended.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');assert.match(extendedText,/SKTM : 0,25 KMS/);await extended.destroy();
+ const extended=await getDocument({data:new Uint8Array(await renderPDF(snapshot,'pt',true)),useSystemFonts:true}).promise;const extendedText=(await(await extended.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');assert.match(extendedText,/SKTM : 0,250 KMS/);await extended.destroy();
  snapshot.work.assets.find(a=>a.type==='SUTM')!.state='unknown';await renderPDF(snapshot,'pt',true); // Unused types do not need individual confirmation.
  snapshot.work.assets.find(a=>a.type==='SUTR')!.state='unknown';await assert.rejects(()=>renderPDF(snapshot,'pt',true),/V-15/);
 });

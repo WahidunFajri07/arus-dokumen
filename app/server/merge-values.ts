@@ -6,6 +6,7 @@ import {assetValueIsPending,confirmedNoInstalledAssets} from '../shared/asset-sc
 import {printedAssetTypes} from '../shared/template-fit.ts';
 import {templateFields} from '../shared/document-fields.ts';
 import {CIRI_ORGANIZATION,isCiriTemplate,usesCiriSource} from '../shared/ciri-fix.ts';
+import {formatAssetVolume} from '../shared/volume-display.ts';
 function terbilang(n:number):string {
  const small=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh','sebelas'];
  if(n<12)return small[n];
@@ -32,8 +33,8 @@ export function mergeValues(snapshot:DocumentSnapshot,kind:Kind,formatDate=dateP
  const p=isCiriTemplate(template)?{...profile,...CIRI_ORGANIZATION}:profile;
  const signerName=(name:string)=>!name.trim()&&usesCiriSource(w,kind,template)?'____________':name;
  const noAssets=confirmedNoInstalledAssets(w,usesCiriSource(w,kind,template))?'Tidak ada aktiva terpasang.':'';
- const assets=noAssets||w.assets.filter(a=>a.state==='present').map(a=>`${a.type}: ${formatVolume(a.quantity)} ${a.unit}${a.transformers?.length?' / '+a.transformers.map(t=>`${t.quantity} x ${formatVolume(t.capacity)} kVA`).join('; '):''}${a.detail?' / '+a.detail:''}`).join('\n');
- const volume=(type:string)=>{const a=w.assets.find(a=>a.type===type);return assetValueIsPending(w,type)?'[belum diverifikasi]':!a||a.state!=='present'?'-':formatVolume(a.quantity);};
+ const assets=noAssets||w.assets.filter(a=>a.state==='present').map(a=>`${a.type}: ${formatAssetVolume(w,a,snapshot.volumeFormat)} ${a.unit}${a.transformers?.length?' / '+a.transformers.map(t=>`${t.quantity} x ${formatVolume(t.capacity)} kVA`).join('; '):''}${a.detail?' / '+a.detail:''}`).join('\n');
+ const volume=(type:string)=>{const a=w.assets.find(a=>a.type===type);return assetValueIsPending(w,type)?'[belum diverifikasi]':!a||a.state!=='present'?'-':formatAssetVolume(w,a,snapshot.volumeFormat);};
  const detail=(type:string)=>{const a=w.assets.find(a=>a.type===type);return `${volume(type)} ${a?.unit||''}${a?.state==='present'&&a.transformers?.length?' / '+a.transformers.map(t=>`${t.quantity} x ${formatVolume(t.capacity)} kVA`).join('; '):''}${a?.state==='present'&&a.detail?' / '+a.detail:''}`.trim();};
  const fixed:Record<string,string>={};for(const [key,type] of TEMPLATE_ASSETS){fixed['volume_'+key]=volume(type);fixed['rincian_'+key]=detail(type);if(type.startsWith('Gardu'))fixed['kapasitas_'+key]=w.assets.find(a=>a.type===type)?.state==='present'?w.assets.find(a=>a.type===type)?.transformers?.map(t=>`${t.quantity} x ${formatVolume(t.capacity)}`).join('; ')||'[belum diverifikasi]':'-';}
  const phbtm=['LBS','TP','CB','VT metering'];fixed.rincian_phbtm=phbtm.map(type=>type+' '+detail(type).replace(/\bBUAH\b/g,'BH')).join(' / ');

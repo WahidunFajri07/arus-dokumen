@@ -15,10 +15,11 @@ import {correctionGuidance} from '../shared/correction-guidance.ts';
 const scratch=mkdtempSync(join(tmpdir(),'arus-ciri-test-'));
 process.env.ARUS_DATA_DIR=scratch;
 const {app}=await import('../server/api.ts');
-const {db,records,snapshot,templates,getTemplateById}=await import('../server/store.ts');
+const {db,records,getWork,snapshot,templates,getTemplateById}=await import('../server/store.ts');
 const {inspectBook,commitImport}=await import('../server/importer.ts');
 const {renderPDF}=await import('../server/pdf.ts');
 const {renderExcel}=await import('../server/excel.ts');
+const {recoverVolumeSources}=await import('../server/recover-volume-sources.ts');
 const {checkSequenceClaims}=await import('../server/sequences.ts');
 const server=app.listen(0,'127.0.0.1');
 await once(server,'listening');
@@ -52,11 +53,12 @@ function workbook() {
   const report=XLSX.utils.aoa_to_sheet([
     ['DAFTAR PEKERJAAN UJI'],
     ['NO','ULP','NO WO','NAMA PELANGGAN DARI RAB','PEKERJAAN','NO SPK (HANYA ANGKA)','VENDOR','TANGGAL','TANGGAL AKHIR','SUTR','SUTM','CANTOL','PORTAL','TEMBOK','TL TEKNIK','MANAJER ULP','ASMAN JARINGAN','NYALA','BOX APP 3 FASA'],
-    [8,'CIREBON KOTA','WO-UJI','PELANGGAN UJI','PEKERJAAN JARINGAN UJI','123','PT VENDOR UJI',46054,46090,0.2,0,1,'-','-','PEMBUAT UJI','MANAJER UNIT UJI','ASMAN UJI','SELESAI DAN NYALA',1],
+    [8,'CIREBON KOTA','WO-UJI','PELANGGAN UJI','PEKERJAAN JARINGAN UJI','123','PT VENDOR UJI',46054,46090,0.23456789,0,1,'-','-','PEMBUAT UJI','MANAJER UNIT UJI','ASMAN UJI','SELESAI DAN NYALA',1],
     [9,'CIREBON KOTA','WO-UJI','PELANGGAN LAIN','PEKERJAAN LAIN','123','PT VENDOR UJI',46055,46090,0,0.4,1,'-','-','TL . Teknik','MANAJER ULP CIREBON KOTA','ASMAN JARINGAN UP3 CIREBON','SELESAI DAN NYALA'],
     [10,'CIREBON KOTA','WO-BEDA','PELANGGAN AMBIGU','PEKERJAAN BELUM COCOK','125','PT VENDOR UJI',46055,46090,0,0.4,1,'-','-','PEMBUAT UJI','MANAJER UNIT UJI','ASMAN UJI','SELESAI DAN NYALA'],
     [11,'CIREBON KOTA','WO-KOSONG','PELANGGAN TANPA AKTIVA','PEKERJAAN UJI TANPA AKTIVA','126','PT VENDOR UJI',46055,46090,0,0,'-','-','-','TL Teknik','Manajer ULP','Asman Jaringan UP3 Cirebon','SELESAI DAN NYALA'],
   ]);
+  report.J3.z='0.000000';
   const detail=XLSX.utils.aoa_to_sheet([
     ['NO WO','ULP','NO SPK (HANYA ANGKA)','NAMA PELANGGAN DARI RAB','PEKERJAAN','TRAFO 50','TRAFO 100','TRAFO 160','TRAFO 250','TRAFO 400 OD','TRAFO 400 ID'],
     ['WO-UJI','CIREBON KOTA','123','PELANGGAN LAIN','PEKERJAAN LAIN',1,0,0,0,0,0],
@@ -121,12 +123,27 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
   const reviewed=await(await request(`/records/${first.id}/review`,'POST',{revision:view.revision,mode:'paket',code:'V-05',field:'wo',reason:'Dua pekerjaan terpisah pada baris Excel.'})).json() as WorkView;
   await request(`/records/${first.id}/submit`,'POST',{revision:reviewed.revision,mode:'paket'});
   await request(`/records/${first.id}/approve`,'POST',{revision:reviewed.revision,mode:'paket'});
+  const approved=getWork(first.id)!;
+  assert.deepEqual(approved.volumeSources?.SUTR,{quantity:0.23456789,unit:'KMS',display:'0,234568'});
+  db.prepare("UPDATE records SET data=json_remove(data,'$.volumeSources') WHERE id=?").run(first.id);
+  recoverVolumeSources();
+  assert.deepEqual(getWork(first.id),approved);
+  const preview=await pdfItems(await(await request(`/records/${first.id}/preview?kind=stop`)).arrayBuffer());
+  assert.match(preview.map(item=>item.text).join(' '),/0,235\s+KMS/);
+  const oldDocument=snapshot(approved,'stop');
+  const oldPDF=await pdfItems(await renderPDF({...oldDocument,profile:oldDocument.profile!,volumeFormat:'source'},'stop',true));
+  assert.match(oldPDF.map(item=>item.text).join(' '),/0,234568\s+KMS/);
+  const corrected={...approved,assets:approved.assets.map(asset=>asset.type==='SUTR'?{...asset,quantity:0.3456789}:asset)};
+  const correctedDocument=snapshot(corrected,'stop');
+  const correctedPDF=await pdfItems(await renderPDF({...correctedDocument,profile:correctedDocument.profile!},'stop',true));
+  assert.match(correctedPDF.map(item=>item.text).join(' '),/0,346\s+KMS/);
   let job=await(await request('/jobs','POST',{ids:[first.id],mode:'paket'})).json() as any;
   for(let i=0;i<50&&['queued','running'].includes(job.status);i++){
     await new Promise(done=>setTimeout(done,100));
     job=await(await request('/jobs/'+job.id)).json();
   }
   assert.equal(job.status,'succeeded');
+  assert.equal(job.items[0].snapshot.volumeFormat,'three-decimals');
   const pdfs=job.artifacts.filter((artifact:any)=>artifact.format==='pdf');
   assert.equal(pdfs.length,2);
   for(const artifact of pdfs){
@@ -154,13 +171,14 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
       assert.deepEqual(positions(['box-app-name','box-app-separator','box-app-quantity']),positions(['A87','E87','F87']));
     }
     assert.match(text,/160\s*kVA/);
+    assert.match(text,/0,235\s+KMS/);
     assert.doesNotMatch(text,/Kantor PT|BACA KOLOM|format isinya|Sukabumi|belum diisi|belum diverifikasi/i);
   }
   const spreadsheets=job.artifacts.filter((artifact:any)=>artifact.format==='xlsx');
   assert.equal(spreadsheets.length,1);
   const response=await request('/files/'+spreadsheets[0].id);
   assert.match(response.headers.get('content-type')!,/spreadsheetml.sheet/);
-  const excel=XLSX.read(await response.arrayBuffer());
+  const excel=XLSX.read(await response.arrayBuffer(),{cellNF:true});
   assert.deepEqual(excel.SheetNames,['BA PT','BA STOP']);
   for(const [index,name] of excel.SheetNames.entries()){
     const sheet=excel.Sheets[name];
@@ -176,7 +194,10 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
     assert.match(gardu.join(' '),/1\s+.*160/);
     if(index===0){
       assert(gardu.includes(1));
-      assert(rows.find(row=>row.some(value=>String(value).trim()==='S U T R'))!.includes(.2));
+      assert(rows.find(row=>row.some(value=>String(value).trim()==='S U T R'))!.includes(0.23456789));
+      const numericVolume=Object.values(sheet).find(cell=>cell?.t==='n'&&cell.v===0.23456789);
+      assert.equal(numericVolume?.z,'0.000');
+      assert.equal(numericVolume?.w,'0.235');
     }
   }
   for(const [mode,name] of [['pt','BA PT'],['stop','BA STOP']] as const){
@@ -266,6 +287,8 @@ test('the supplied WO workbook fills 346 rows and both CIRI FIX layouts fit real
   assert(works.every(w=>w.supplement.datePT===w.raw.startDate&&w.supplement.datePT===w.supplement.dateSTOP&&w.supplement.numberPT===w.supplement.numberSTOP));
   assert(works.every(w=>!w.supplement.makerName&&!w.supplement.party1Name&&!w.supplement.party2Name));
   assert.equal(works.filter(w=>w.assets.some(a=>a.transformers?.length)).length,91);
+  const volumeExample=works.find(work=>work.raw.wo==='260027')!;
+  assert.deepEqual(volumeExample.volumeSources?.SUTR,{quantity:0.552825,unit:'KMS',display:'0,552825'});
   const guides=(work:typeof works[number])=>{
     const {profile,templates}=snapshot(work,'paket');
     const issues=validate(work,{profile,templates,duplicate:false,mode:'paket'});

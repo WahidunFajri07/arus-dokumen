@@ -9,6 +9,7 @@ import {saveImportProfile} from './import-profiles.ts';
 import {initialSupplementSources,applySupplement} from '../shared/supplement-source.ts';
 import {applyCiriWorkbook,ciriDetails,ciriInput} from './ciri-workbook.ts';
 import {CIRI_FIX,ciriImportMapping,isCiriTemplate} from '../shared/ciri-fix.ts';
+import {mappedVolumeSources} from './workbook-volumes.ts';
 
 export function readBook(buffer: Buffer,cellStyles=false) {
   if (buffer.length > 20 * 1024 * 1024) throw new Error('Ukuran file melebihi 20 MB.');
@@ -110,6 +111,7 @@ export function commitImport(user: User, buffer: Buffer, name: string, sheet: st
     db.prepare('INSERT INTO batches VALUES(?,?,?,?,?,?,?,?)').run(batchId,name,sheet,sourceHash,user.id,now(),JSON.stringify(mapping),excluded);
     for(const {row,raw,supplement} of parsed) {
       const work:Work={id:id(),batchId,sourceRow:row,sourceSheet:sheet,sourceHash,raw,sourceRaw:structuredClone(raw),supplement:emptySupplement(),supplementSources:initialSupplementSources(),assets:emptyAssets(raw),assetsConfirmed:false,reviews:{},revision:1,submitted:false,approval:null};
+      if(!ciri)work.volumeSources=mappedVolumeSources(book.Sheets[sheet],row,mapping);
       for(const [field,value] of Object.entries(supplement))applySupplement(work,{[field]:value},{kind:'excel',label:`Excel: ${sheet}, ${mapping[field as keyof ImportMapping]}${row}`});
       if(ciri){work.templateSelection=selection;warnings.push(...applyCiriWorkbook(work,book.Sheets[sheet],ciri,mapping,details));}
       if(includeCompanions){const result=completeFromCompanions(work,book,parsed.filter(r=>text(r.raw.wo)===text(raw.wo)).length===1);if(result.filled||result.assetChanges)completed++;warnings.push(...result.warnings);saveWork(result.work);}else saveWork(work);
