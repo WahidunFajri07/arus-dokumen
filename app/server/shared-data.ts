@@ -1,12 +1,12 @@
 import type {Mode,Supplement,Work} from '../shared/domain.ts';
 import {emptySupplement,text} from '../shared/domain.ts';
-import {requiredLetterFields} from '../shared/document-fields.ts';
+import {letterFields} from '../shared/document-fields.ts';
 import {isLetterDate,letterSupplement} from '../shared/letter-data.ts';
 import {hash,templatesFor} from './store.ts';
 
 export type SharedInput={mode:Mode;supplement:Partial<Supplement>;fillEmptyOnly:boolean};
 export function sharedDataPlan(actor:string,works:Work[],input:SharedInput) {
-  const selections=works.map(work=>({work,fields:requiredLetterFields(templatesFor(work),input.mode)}));
+  const selections=works.map(work=>({work,fields:letterFields(templatesFor(work),input.mode)}));
   const allowed=new Set(selections.flatMap(({fields})=>fields));
   for(const field of Object.keys(input.supplement)){
     if(isLetterDate(field))throw new Error('Tanggal BA mengikuti kolom tanggal pada file Excel.');

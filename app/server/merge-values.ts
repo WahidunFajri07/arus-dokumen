@@ -1,6 +1,6 @@
 import type {DocumentSnapshot} from './pdf.ts';
 import type {Kind} from '../shared/domain.ts';
-import {dateLabel,formatVolume,validDate} from '../shared/domain.ts';
+import {dateLabel,formatVolume,text,validDate} from '../shared/domain.ts';
 import {TEMPLATE_ASSETS} from '../shared/templates.ts';
 import {assetValueIsPending,confirmedNoInstalledAssets} from '../shared/asset-scope.ts';
 import {printedAssetTypes} from '../shared/template-fit.ts';
@@ -27,11 +27,13 @@ export function dateProse(date:string) {
 export function fillMergeText(text:string,values:Record<string,string>) {
  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(_,key:string)=>values[key]||(key==='aktiva_lainnya'?'-':`[${key} belum diisi]`));
 }
+export function signerName(name:string) {
+ return text(name)||'____________';
+}
 export function mergeValues(snapshot:DocumentSnapshot,kind:Kind,formatDate=dateProse):Record<string,string> {
  const {work:w,profile}=snapshot,s=w.supplement,date=kind==='pt'?s.datePT:s.dateSTOP;
  const template=snapshot.templates.find(t=>t.kind===kind);
  const p=isCiriTemplate(template)?{...profile,...CIRI_ORGANIZATION}:profile;
- const signerName=(name:string)=>!name.trim()&&usesCiriSource(w,kind,template)?'____________':name;
  const noAssets=confirmedNoInstalledAssets(w,usesCiriSource(w,kind,template))?'Tidak ada aktiva terpasang.':'';
  const assets=noAssets||w.assets.filter(a=>a.state==='present').map(a=>`${a.type}: ${formatAssetVolume(w,a,snapshot.volumeFormat)} ${a.unit}${a.transformers?.length?' / '+a.transformers.map(t=>`${t.quantity} x ${formatVolume(t.capacity)} kVA`).join('; '):''}${a.detail?' / '+a.detail:''}`).join('\n');
  const volume=(type:string)=>{const a=w.assets.find(a=>a.type===type);return assetValueIsPending(w,type)?'[belum diverifikasi]':!a||a.state!=='present'?'-':formatAssetVolume(w,a,snapshot.volumeFormat);};

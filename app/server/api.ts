@@ -16,7 +16,7 @@ import {sharedDataPlan} from './shared-data.ts';
 import {applySupplement} from '../shared/supplement-source.ts';
 import {requiredLetterFields} from '../shared/document-fields.ts';
 import { renderPDF, type DocumentSnapshot } from './pdf.ts';
-import { canRetryJob, createJob, getJob, jobAllowed, runJob } from './jobs.ts';
+import { canRetryJob, createJob, getJob, jobAllowed, runJob, type Job } from './jobs.ts';
 import {jobDownload} from './job-download.ts';
 import { previewDeletion, deleteImportedData } from './deletion.ts';
 import { completeImport } from './enrich.ts';
@@ -112,14 +112,16 @@ function profileIdentity(profile:Profile & {validFrom?:unknown;validUntil?:unkno
   const {validFrom,validUntil,officials,...identity}=profile;
   return identity;
 }
-function recordView(work:Work,all:Work[],mode:Mode) {
-  const profile=profileFor(work),selected=templatesFor(work);
-  const issues=validate(work,{profile,templates:selected,duplicate:all.filter(w=>w.raw.wo===work.raw.wo).length>1,mode});
+function recordView(work:Work,all:Work[],mode:Mode,context={
+  profile:profileFor(work),templates:templatesFor(work),duplicate:all.filter(w=>w.raw.wo===work.raw.wo).length>1
+}) {
+  const {profile,templates:selected}=context;
+  const issues=validate(work,{...context,mode});
   const supplement=letterSupplement(work);
   const date=letterDate(work);
   const dateSource=date.source??{value:'',kind:'unavailable' as const,label:'Periksa pemetaan tanggal di Excel'};
   const supplementSources={...work.supplementSources,datePT:dateSource,dateSTOP:dateSource};
-  const effective={...work,supplement,supplementSources,letterDateSources:date.source?[date.source]:date.sources,approval:work.approval?.mode===mode&&work.approval.hash===approvalHash(work,mode)?work.approval:null};
+  const effective={...work,supplement,supplementSources,letterDateSources:date.source?[date.source]:date.sources,approval:work.approval?.mode===mode&&work.approval.hash===approvalHash(work,mode,context)?work.approval:null};
   return {...effective,profile:profile&&profileIdentity(profile),requiredSupplementFields:requiredLetterFields(selected,mode),issues,status:workStatus(effective,issues)};
 }
 function noActiveJob(work:Work) {
@@ -129,12 +131,34 @@ function noActiveJob(work:Work) {
 }
 app.get('/api/workspace',wrap((req,res)=> {
   const mode=modeSchema.parse(req.query.mode??'paket'), globalWorks=records(), all=globalWorks.filter(w=>canAccess(req.user,w.raw.ulp));
-  const jobs=(db.prepare('SELECT id FROM jobs ORDER BY created DESC').all() as any[]).map(r=>getJob(r.id)!).filter(j=>jobAllowed(j,req.user));
+  const profileList=profiles(),defaults=templates(),catalogue=templateOptions(defaults);
+  const byTemplateId=new Map(catalogue.map(t=>[t.id,t]));
+  const workOrderCounts=new Map<RawWork['wo'],number>();
+  for(const {raw:{wo}} of globalWorks)workOrderCounts.set(wo,(workOrderCounts.get(wo)??0)+1);
+  const views=all.map(work=>recordView(work,globalWorks,mode,{
+    profile:profileList.find(p=>p.ulp===work.raw.ulp),
+    templates:templatesFor(work,defaults,byTemplateId),
+    duplicate:(workOrderCounts.get(work.raw.wo)??0)>1
+  }));
+  const jobs=(db.prepare('SELECT data FROM jobs ORDER BY created DESC').all() as {data:string}[]).map(r=>JSON.parse(r.data) as Job).filter(j=>jobAllowed(j,req.user));
   const hidden=hiddenHistory(req.user);
   const visibleJobs=jobs.map(job=>({...job,canDelete:canDeleteHistory(req.user,job),legacyHidden:hidden.has(job.id)}))
     .filter(job=>job.canDelete||!job.legacyHidden);
-  const batches=(db.prepare('SELECT * FROM batches ORDER BY created DESC').all() as any[]).filter(b=>all.some(r=>r.batchId===b.id));
-  res.json({sampleAvailable:sampleAvailable(),records:all.map(w=>recordView(w,globalWorks,mode)),batches: batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),profiles:profiles().filter(p=>canAccess(req.user,p.ulp)).map(profileIdentity),templates:templates().map(t=>publicTemplate(t,req.user)),templateOptions:templateOptions().filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user)),metrics:{generatedPDFs:visibleJobs.reduce((sum,j)=>sum+j.completed,0)},jobs:visibleJobs.map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)});
+  const batchIds=new Set(all.map(w=>w.batchId));
+  const batches=(db.prepare('SELECT * FROM batches ORDER BY created DESC').all() as any[]).filter(b=>batchIds.has(b.id));
+  const publicCatalogue=catalogue.filter(t=>!t.deleted).map(t=>publicTemplate(t,req.user));
+  const publicById=new Map(publicCatalogue.map(t=>[t.id,t]));
+  res.json({
+    sampleAvailable:sampleAvailable(),records:views,
+    batches:batches.map(b=>({...b,mapping:JSON.parse(b.mapping)})),
+    profiles:profileList.filter(p=>canAccess(req.user,p.ulp)).map(profileIdentity),
+    templates:defaults.map(t=>publicById.get(t.id)??publicTemplate(t,req.user)),
+    templateOptions:publicCatalogue,
+    metrics:{generatedPDFs:visibleJobs.reduce((sum,j)=>sum+j.completed,0)},
+    jobs:visibleJobs.map(j=>({...j,items:j.items.map(i=>({status:i.status,error:i.error,work:{id:i.snapshot.work.id,wo:i.snapshot.work.raw.wo,customer:workLabel(i.snapshot.work),ulp:i.snapshot.work.raw.ulp}}))})),
+    settings:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='retention'").get() as any).value),
+    numbering:JSON.parse((db.prepare("SELECT value FROM settings WHERE key='numbering'").get() as any).value)
+  });
 }));
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:20*1024*1024,files:1}});
 const deleteTargetSchema=z.discriminatedUnion('type',[

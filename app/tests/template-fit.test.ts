@@ -26,7 +26,7 @@ const pt:Template={id:'fit-pt',kind:'pt',title:'FORMAT PT SESUAI DATA UJI',versi
 
 test('template requirements follow actual fields; core dates, numbering, signatures and asset coverage remain required',()=>{
   assert.deepEqual(templateProblems(pt.layout!,'pt'),[]);
-  assert.deepEqual(requiredLetterFields([pt],'pt'),['datePT','numberPT','makerName','makerTitle']);
+  assert.deepEqual(requiredLetterFields([pt],'pt'),['datePT','numberPT','makerTitle']);
   assert(documentFields(undefined,'pt','pt').some(([f])=>f==='supervisorTitle'));
   const stop:Template={...pt,kind:'stop',layout:layout('stop')};
   assert(!requiredLetterFields([stop],'stop').includes('spkFull'));assert(!requiredLetterFields([stop],'stop').includes('attachmentReference'));
@@ -67,10 +67,12 @@ test('minimum WO import can use a matching template and publish without unrelate
   await ok('/profiles/'+profileId,'PUT',{...body,office:'KANTOR UJI',code:'FIT',confirmed:true,unitsConfirmed:true,validFrom:'2026-01-01',validUntil:'2026-12-31',officials:[{name:'PEMBUAT FIT',title:'TL Teknik',role:'maker',validFrom:'2026-01-01',validUntil:'2026-12-31'}]});
   w=(await ok('/workspace?mode=pt')).records[0];
   const assets=w.assets.map((a:any)=>a.type==='SUTR'?{...a,state:'present',quantity:.125}:a);
-  w=await ok('/records/'+w.id+'?mode=pt','PATCH',{revision:w.revision,assets,assetsConfirmed:true,supplement:{makerName:'PEMBUAT FIT',supervisorTitle:'',spkFull:'#VALUE!',party1Name:'#REF!'}});
+  w=await ok('/records/'+w.id+'?mode=pt','PATCH',{revision:w.revision,assets,assetsConfirmed:true,supplement:{supervisorTitle:'',spkFull:'#VALUE!',party1Name:'#REF!'}});
   assert.equal(w.raw.customer,null);assert.equal(w.raw.vendor,null);assert(w.assets.filter((a:any)=>a.state==='unknown').length>10);assert.equal(w.status,'ready');
   assert(!w.requiredSupplementFields.includes('supervisorTitle'));assert.equal(w.issues.filter((i:any)=>i.severity!=='info').length,0);
+  assert.equal(w.supplement.makerName,'');
   const fit=assessTemplateFit(w,w.profile,pt,'pt','pt');assert.equal(fit.missing,0);assert.equal(fit.review,0);
+  assert.equal(fit.fields.find(f=>f.field==='makerName')?.status,'optional');
   await ok('/records/'+w.id+'/submit','POST',{revision:w.revision,mode:'pt'});await ok('/records/'+w.id+'/approve','POST',{revision:w.revision,mode:'pt'});
   const job=await ok('/jobs','POST',{ids:[w.id],mode:'pt'});
   let result:any;for(let n=0;n<100;n++){result=await ok('/jobs/'+job.id);if(result.status==='succeeded'||result.status==='partial_failed'||result.status==='failed')break;await new Promise(r=>setTimeout(r,30));}

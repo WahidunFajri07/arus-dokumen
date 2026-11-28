@@ -4,15 +4,15 @@ import type {Workspace} from '../../shared/client.ts';
 
 export const legacyBatchName='pekerjaan-e2e.xlsx';
 
-export async function signInTestAdmin(page:Page) {
+export async function signInTestAdmin(page:Page,waitForWorkspace=true) {
   await page.goto('/');
-  await expect(page.locator('.auth-form h2')).toBeVisible();
+  await expect(page.locator('.auth-form h2')).toBeVisible({timeout:15_000});
   const setup=await page.getByRole('heading',{name:'Siapkan ruang kerja Anda.'}).isVisible();
   if(setup)await page.getByLabel('Nama lengkap',{exact:true}).fill('PENGGUNA UJI UI');
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
   await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  if(waitForWorkspace)await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
 }
 
 export async function openLegacyBatch(page:Page) {

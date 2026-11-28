@@ -269,7 +269,7 @@ test('CIRI FIX resolves source rows and publishes the two mapped letters',async(
   const confirmed=workspace.records.find(w=>w.id===second.id)!;
   assert(confirmed.assetsConfirmed);
   assert(!workspace.records.find(w=>w.id===ambiguous.id)!.assetsConfirmed);
-  assert.deepEqual(confirmed.issues.map(i=>i.field),['wo','makerName','party1Name','party2Name']);
+  assert.deepEqual(confirmed.issues.map(i=>i.field),['wo']);
   const snapshotForPdf=snapshot(confirmed,'paket');
   const source={...snapshotForPdf,profile:snapshotForPdf.profile!};
   const {items:pt,lines:ptLines}=await pdfLayout(await renderPDF(source,'pt'),true);
@@ -362,11 +362,12 @@ test('CIRI FIX prioritizes same-row transformers, supplements missing detail and
   assert.deepEqual(getWork(combined.id),recovered);
 });
 
-test('CIRI FIX requires an explicit absence declaration and can publish both letters without invented quantities',async()=>{
+test('CIRI FIX can publish both letters with blank signer names and a confirmed absence of assets',async()=>{
   const work=records().find(w=>w.raw.wo==='WO-KOSONG')!;
   const before=await(await request(`/records/${work.id}`,'PATCH',{revision:work.revision,assetsConfirmed:true})).json() as WorkView;
   assert(before.issues.some(issue=>issue.field==='assetVolume'));
-  const after=await(await request(`/records/${work.id}`,'PATCH',{revision:before.revision,noInstalledAssets:true,supplement:{makerName:'PEMBUAT UJI',party1Name:'PIHAK PERTAMA UJI',party2Name:'PIHAK KEDUA UJI'}})).json() as WorkView;
+  const after=await(await request(`/records/${work.id}`,'PATCH',{revision:before.revision,noInstalledAssets:true})).json() as WorkView;
+  assert.deepEqual([after.supplement.makerName,after.supplement.party1Name,after.supplement.party2Name],['','','']);
   assert.equal(after.noInstalledAssets,true);
   assert.equal(after.assetsConfirmed,true);
   assert.equal(after.status,'ready');
@@ -375,13 +376,24 @@ test('CIRI FIX requires an explicit absence declaration and can publish both let
   assert.equal(JSON.parse(audit.detail).noInstalledAssets,true);
   await request(`/records/${work.id}/submit`,'POST',{revision:after.revision,mode:'paket'});
   await request(`/records/${work.id}/approve`,'POST',{revision:after.revision,mode:'paket'});
-  const source=snapshot(after,'paket');
+  let job=await(await request('/jobs','POST',{ids:[work.id],mode:'paket'})).json();
+  for(let i=0;i<50&&['queued','running'].includes(job.status);i++){
+    await new Promise(done=>setTimeout(done,100));
+    job=await(await request('/jobs/'+job.id)).json();
+  }
+  assert.equal(job.status,'succeeded');
   for(const kind of ['pt','stop'] as const){
-    const items=await pdfItems(await renderPDF({...source,profile:source.profile!},kind,true));
+    const artifact=job.artifacts.find((file:{kind:string;format:string})=>file.kind===kind&&file.format==='pdf');
+    const {items,lines}=await pdfLayout(await(await request('/files/'+artifact.id)).arrayBuffer(),true);
     const text=items.map(item=>item.text).join(' ');
     assert.match(text,/Tidak ada aktiva terpasang\./);
     assert.doesNotMatch(text,/belum diverifikasi|belum diisi/);
+    assert.equal(lines.length,kind==='pt'?1:2);
   }
+  const excel=job.artifacts.find((file:{format:string})=>file.format==='xlsx');
+  const workbook=XLSX.read(await(await request('/files/'+excel.id)).arrayBuffer());
+  assert.deepEqual(workbook.SheetNames,['BA PT','BA STOP']);
+  for(const sheet of Object.values(workbook.Sheets))assert(Object.values(sheet).some(cell=>typeof cell.v==='string'&&/^\(_+\)$/.test(cell.v)));
   const assets=after.assets.map(a=>a.type==='SUTR'?{...a,state:'present',quantity:0.1}:a);
   const corrected=await(await request(`/records/${work.id}`,'PATCH',{revision:after.revision,assets})).json() as WorkView;
   assert.equal(corrected.noInstalledAssets,undefined);
@@ -535,7 +547,7 @@ test('CIRI FIX, REAL and other template variants share Excel dates and manual na
   await select({pt:pt.id,stop:stop.id});
   const initial=await view(first.id);
   assert.deepEqual([initial.supplement.datePT,initial.supplement.dateSTOP],['2026-02-01','2026-02-01']);
-  for(const field of ['makerName','party1Name','party2Name'])assert(initial.issues.some(i=>i.code==='V-04'&&i.field===field));
+  for(const field of ['makerName','party1Name','party2Name'])assert(!initial.issues.some(i=>i.field===field));
   assert(!initial.issues.some(i=>i.code==='V-12'));
   await request('/records/'+first.id,'PATCH',{revision:initial.revision,supplement:{datePT:'2026-05-01'}},400);
   await request('/records/'+first.id,'PATCH',{revision:initial.revision,corrections:{startDate:'2026-05-01'},reason:'Tanggal impor uji'},400);

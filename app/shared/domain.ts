@@ -2,7 +2,7 @@ import {documentFields,templateFields} from './document-fields.ts';
 import {assetConfirmationProblems,confirmedNoInstalledAssets} from './asset-scope.ts';
 import {unrepresentedAssets} from './template-fit.ts';
 import {CIRI_FIX,ciriCompletedWithCableNote,ciriNumber,usesCiriSource} from './ciri-fix.ts';
-import {isLetterDate,letterDate,letterSupplement} from './letter-data.ts';
+import {isLetterDate,isSignerName,letterDate,letterSupplement} from './letter-data.ts';
 export type Role = 'operator' | 'reviewer' | 'admin';
 export type User = { id: string; name: string; email: string; roles: Role[]; units: string[] };
 export type Mode = 'paket' | 'pt' | 'stop';
@@ -138,7 +138,8 @@ export function validate(work: Work, context: { profile?: Profile; templates: Te
   for (const kind of selectedKinds) {
     const template=context.templates.find(t=>t.kind===kind);
     for(const [field,label] of documentFields(template,kind,mode)){
-      if(!isLetterDate(field)&&field!=='spkFull'&&field!=='attachmentReference')required(field,label);
+      if(isLetterDate(field)||field==='spkFull'||field==='attachmentReference')continue;
+      if(!isSignerName(field)||text(supplement[field]))required(field,label);
     }
     const unsupported=unrepresentedAssets(work,template,kind);
     if(unsupported.length)add('V-15','error','assetCoverage',`Template ${kind.toUpperCase()} belum menampilkan aktiva ${unsupported.join(', ')}. Pilih template dengan rincian aktiva yang sesuai.`);

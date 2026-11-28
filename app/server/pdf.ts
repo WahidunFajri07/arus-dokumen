@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import type { Work, Profile, Template, Kind } from '../shared/domain.ts';
 import { dateLabel, formatVolume, text, validDate } from '../shared/domain.ts';
 import {printedTitleCell,templateProblems,type LetterLayout,type TemplateCell,type TemplateRow} from '../shared/templates.ts';
-import {dateProse,fillMergeText,mergeValues} from './merge-values.ts';
+import {dateProse,fillMergeText,mergeValues,signerName} from './merge-values.ts';
 import {assetConfirmationProblems,relevantAssetTypes} from '../shared/asset-scope.ts';
 import {usesCiriSource} from '../shared/ciri-fix.ts';
 import {unrepresentedAssets} from '../shared/template-fit.ts';
@@ -173,9 +173,9 @@ export async function renderPDF(snapshot: DocumentSnapshot, kind:Kind, final=fal
     bodyGap();
     body('Adapun volume fisik yang terpasang atas aktiva-aktiva adalah sebagai berikut:');
   } else {
-    body(`I. ${fallback(s.party1Name)} : ${fallback(s.party1Title)} pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}, selanjutnya disebut PIHAK PERTAMA.`);
+    body(`I. ${signerName(s.party1Name)} : ${fallback(s.party1Title)} pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}, selanjutnya disebut PIHAK PERTAMA.`);
     gap(5);
-    body(`II. ${fallback(s.party2Name)} : ${fallback(s.party2Title)} pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}, selanjutnya disebut PIHAK KEDUA.`);
+    body(`II. ${signerName(s.party2Name)} : ${fallback(s.party2Title)} pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}, selanjutnya disebut PIHAK KEDUA.`);
     gap();
     body(`Telah mengadakan Serah Terima Operasi Pengusahaan (STOP) bagian pekerjaan ${fallback(work.raw.description)} (${fallback(work.raw.customer)}) pada ${profile.company}, ${profile.up3} - ULP ${profile.ulp}.`);
     gap();

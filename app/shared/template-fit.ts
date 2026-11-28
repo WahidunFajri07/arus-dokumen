@@ -17,7 +17,7 @@ export function unrepresentedAssets(work:Work,template:Template|undefined,kind:K
   const printed=printedAssetTypes(template,kind);
   return work.assets.filter(a=>a.state==='present'&&!printed.has(a.type)).map(a=>a.type);
 }
-export type FitField={field:string;label:string;status:'available'|'master'|'missing'|'review';source:string};
+export type FitField={field:string;label:string;status:'available'|'master'|'missing'|'review'|'optional';source:string};
 export function assessTemplateFit(work:Work,profile:Profile|undefined,template:Template|undefined,kind:Kind,mode:Mode) {
   const used=templateFields(template,kind),fields:FitField[]=[],supplement=letterSupplement(work);
   const date=letterDate(work);
@@ -30,7 +30,10 @@ export function assessTemplateFit(work:Work,profile:Profile|undefined,template:T
     let status:FitField['status']=current?'available':'missing',source=current?(work.supplementSources?.[field]?.label??'Data surat'):'Isi data surat';
     if(current&&(current==='0'||/^#/.test(current))){status='review';source='Nilai surat perlu diperiksa';}
     if(isLetterDate(field))source=date.source?.label??'Periksa kolom tanggal pada file Excel';
-    if(isSignerName(field))source=current?'Diisi manual':'Isi nama di Pemeriksaan Surat';
+    if(isSignerName(field)&&status!=='review'){
+      if(!current)status='optional';
+      source='Opsional · Diisi manual';
+    }
     if(field==='spkFull'&&!current&&value(work.raw.spkPartial)){status='review';source='Nomor parsial pada sumber; perlu konfirmasi';}
     fields.push({field:field as keyof Supplement,label,status,source});
   }

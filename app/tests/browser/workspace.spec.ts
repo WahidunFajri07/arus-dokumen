@@ -1,6 +1,24 @@
 import {test,expect} from '@playwright/test';
 import {legacyWorkWorkbook} from '../fixtures/workbooks.ts';
 import {legacyBatchName,openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
+
+test('login opens navigation while workspace data loads and offers retry on failure',async({page})=>{
+  let finishRequest!:()=>void;
+  const pending=new Promise<void>(resolve=>{finishRequest=resolve;});
+  await page.route('**/api/workspace?mode=*',async route=>{
+    await pending;
+    await route.fulfill({status:503,json:{error:'Workspace belum tersedia.'}});
+  },{times:1});
+  try{
+    await signInTestAdmin(page,false);
+    await expect(page.getByRole('button',{name:'Ikhtisar',exact:true})).toBeVisible();
+    await expect(page.getByText('Memuat data ruang kerja…',{exact:true})).toBeVisible();
+  }finally{finishRequest();}
+  await expect(page.getByRole('alert')).toContainText('Workspace belum tersedia.');
+  await page.getByRole('button',{name:'Coba lagi',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+});
+
 test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and mobile',async({page})=> {
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));

@@ -1,6 +1,7 @@
 import type {Kind,Supplement,Template,Mode} from './domain.ts';
+import {isSignerName} from './letter-data.ts';
 
-// These requirements belong to the document, even if a placeholder is removed.
+// Signer names can be entered even when they are left blank for publication.
 export const DOCUMENT_FIELDS:Record<Kind,readonly (readonly [keyof Supplement,string])[]> = {
   pt:[['datePT','Tanggal BA Pemasukan Tegangan'],['numberPT','Nomor BA Pemasukan Tegangan'],['makerName','Nama pembuat'],['makerTitle','Jabatan pembuat'],['supervisorTitle','Jabatan pengoperasian']],
   stop:[['dateSTOP','Tanggal BA STOP'],['numberSTOP','Nomor BA STOP'],['party1Name','Nama pihak pertama'],['party1Title','Jabatan pihak pertama'],['party2Name','Nama pihak kedua'],['party2Title','Jabatan pihak kedua']],
@@ -16,7 +17,14 @@ export function documentFields(template:Template|undefined,kind:Kind,mode:Mode):
     ...(used.has('nomor_spk')?[['spkFull','Nomor SP/SPK lengkap'] as const]:[]),
     ...(used.has('referensi_pt')&&mode==='stop'?[['attachmentReference','Referensi BA Pemasukan Tegangan'] as const]:[])];
 }
-export function requiredLetterFields(templates:Template[],mode:Mode):(keyof Supplement)[] {
+export function letterFields(templates:Template[],mode:Mode):(keyof Supplement)[] {
   const kinds:Kind[]=mode==='paket'?['pt','stop']:[mode];
   return [...new Set(kinds.flatMap(kind=>documentFields(templates.find(t=>t.kind===kind),kind,mode).map(([field])=>field)))];
+}
+export function requiredLetterFields(templates:Template[],mode:Mode):(keyof Supplement)[] {
+  return letterFields(templates,mode).filter(field=>!isSignerName(field));
+}
+export function signerFields(mode:Mode):(keyof Supplement)[] {
+  const kinds:Kind[]=mode==='paket'?['pt','stop']:[mode];
+  return kinds.flatMap(kind=>DOCUMENT_FIELDS[kind].map(([field])=>field).filter(isSignerName));
 }

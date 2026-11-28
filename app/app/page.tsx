@@ -1,13 +1,11 @@
 'use client';
-import {useState,useEffect,useRef,useCallback} from 'react';
+import {lazy,Suspense,useState,useEffect,useRef,useCallback} from 'react';
 import {LayoutDashboard,Upload,Layers,History,Settings2,ArrowUpRight,ArrowRight,Plus,FileSpreadsheet,FileText,Search,ChevronRight,ChevronLeft,Download,MoreHorizontal,Check,AlertTriangle,ShieldCheck,HelpCircle,Bell,LogOut,Menu,X,Eye,EyeOff,Clock,FolderOpen,LoaderCircle,SlidersHorizontal,RefreshCw,Send,Building2,Trash2} from 'lucide-react';
 import {Brand,Button,Badge,StatusBadge,Modal,Field,Empty,DocumentArt} from '../components/arus/ui';
 import {RecordEditor} from '../components/arus/editor';
-import {Masters,Settings} from '../components/arus/masters';
 import {NumberPlan} from '../components/arus/numbering';
 import {DeleteImportDialog,type DeleteTarget} from '../components/arus/delete-import';
-import {DocumentWorkflow,type MasterTarget} from '../components/arus/workflow';
-import {ProcessHistory} from '../components/arus/history';
+import type {MasterTarget} from '../components/arus/workflow';
 import {ZipDownload} from '../components/arus/zip-download';
 import {api,post,emptyWorkspace,timeLabel,hasRole} from '../shared/client';
 import type {Workspace,JobView} from '../shared/client';
@@ -15,6 +13,10 @@ import type {User,WorkView,Mode} from '../shared/domain';
 import {workStatus} from '../shared/domain';
 import {ImportDialog} from '../components/arus/import-dialog';
 import {SharedDataDialog} from '../components/arus/shared-data-dialog';
+const DocumentWorkflow=lazy(()=>import('../components/arus/workflow').then(module=>({default:module.DocumentWorkflow})));
+const Masters=lazy(()=>import('../components/arus/masters').then(module=>({default:module.Masters})));
+const Settings=lazy(()=>import('../components/arus/masters').then(module=>({default:module.Settings})));
+const ProcessHistory=lazy(()=>import('../components/arus/history').then(module=>({default:module.ProcessHistory})));
 const NAV=[{key:'home',label:'Ikhtisar',icon:LayoutDashboard},{key:'generate',label:'Unggah & generate',icon:Upload},{key:'masters',label:'Template & master',icon:Layers},{key:'history',label:'Riwayat dokumen',icon:History}];
 const ROLE_NAMES:Record<User['roles'][number],string>={admin:'Administrator',operator:'Operator',reviewer:'Pemeriksa'};
 const PAGE_NAMES:Record<string,string>={home:'Ikhtisar',generate:'Unggah & generate',masters:'Template & master',history:'Riwayat dokumen',settings:'Pengaturan'};
@@ -25,7 +27,7 @@ export default function Home() {
   const sidebarRef=useRef<HTMLElement>(null),menuButton=useRef<HTMLButtonElement>(null);
   const [profileOpen,setProfileOpen]=useState(false),[loggingOut,setLoggingOut]=useState(false);
   const [numberPlan,setNumberPlan]=useState(false);
-  const [workspaceReady,setWorkspaceReady]=useState(false);
+  const [workspaceReady,setWorkspaceReady]=useState(false),[workspaceError,setWorkspaceError]=useState('');
   const [deleteTarget,setDeleteTarget]=useState<DeleteTarget|null>(null);
   const [editingTab,setEditingTab]=useState('surat');
   const [masterTarget,setMasterTarget]=useState<MasterTarget|null>(null);
@@ -34,22 +36,26 @@ export default function Home() {
   const notify=useCallback((message:string,error=false)=>{setToast({text:message,error});if(toastTimer.current)clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),6500);},[]);
   const refresh=useCallback(async()=>{
     const request=++workspaceRequest.current;
+    setWorkspaceError('');
     try {
-      const workspace=await api<Workspace>(`/workspace?mode=${mode}`);
+      const workspace=await api<Workspace>(`/workspace?mode=${mode}`,{signal:AbortSignal.timeout(20_000)});
       if(request===workspaceRequest.current){
         setData(workspace);
         setWorkspaceReady(true);
       }
     }catch(error){
-      if(request===workspaceRequest.current&&(error as {status?:number}).status===401){
-        setUser(null);
-        setNeedsSetup(false);
-        setWorkspaceReady(false);
+      const failure=error instanceof Error&&error.name==='TimeoutError'?new Error('Waktu tunggu untuk memuat data habis.'):error;
+      if(request===workspaceRequest.current){
+        if((error as {status?:number}).status===401){
+          setUser(null);
+          setNeedsSetup(false);
+          setWorkspaceReady(false);
+        }else setWorkspaceError((failure as Error).message);
       }
-      throw error;
+      throw failure;
     }
   },[mode]);
-  useEffect(()=>{api('/auth/session').then(session=>{setUser(session.user);setNeedsSetup(session.needsSetup);const hash=location.hash.replace('#','');if(PAGE_NAMES[hash])setPage(hash);}).catch(e=>notify(e.message,true)).finally(()=>setBoot(false));},[]);
+  useEffect(()=>{api('/auth/session',{signal:AbortSignal.timeout(20_000)}).then(session=>{setUser(session.user);setNeedsSetup(session.needsSetup);const hash=location.hash.replace('#','');if(PAGE_NAMES[hash])setPage(hash);}).catch(()=>notify('Sesi belum dapat diperiksa. Coba masuk kembali.',true)).finally(()=>setBoot(false));},[]);
   useEffect(()=>{if(user)refresh().catch(e=>notify(e.message,true));},[user,refresh]);
   const running=data.jobs.some(j=>['queued','running'].includes(j.status));
   useEffect(()=>{if(!running)return;const timer=setInterval(()=>refresh().catch(()=>{}),1800);return()=>clearInterval(timer);},[running,refresh]);
@@ -107,15 +113,15 @@ export default function Home() {
   const sourceFlags=data.records.filter(r=>r.issues.some(i=>['V-05','V-07','V-08'].includes(i.code)));
   const completePDFs=data.metrics?.generatedPDFs??data.jobs.reduce((sum,j)=>sum+j.completed,0);
   const openJob=async(jobId:string)=>{try{setSelectedJob(await api('/jobs/'+jobId));}catch(e){notify((e as Error).message,true);}};
-  if(boot)return <div className="boot-screen"><Brand/><LoaderCircle className="spin" size={24}/></div>;
-  if(!user)return <Auth needsSetup={needsSetup} onLogin={u=>{setWorkspaceReady(false);setNeedsSetup(false);setUser(u);}} notify={notify} toast={toast}/>;
-  if(!workspaceReady)return <div className="boot-screen"><Brand/><LoaderCircle className="spin" size={24}/><span>Memuat ruang kerja…</span></div>;
+  if(boot)return <div className="boot-screen" role="status"><Brand/><LoaderCircle className="spin" size={24}/><span>Memeriksa sesi…</span></div>;
+  if(!user)return <Auth needsSetup={needsSetup} onLogin={u=>{setData(emptyWorkspace);setWorkspaceReady(false);setWorkspaceError('');setNeedsSetup(false);setUser(u);}} notify={notify} toast={toast}/>;
   return <div className="app-shell">
     <input ref={fileInput} type="file" accept=".xlsx,.xls" hidden onChange={e=>uploadFile(e.target.files?.[0])}/>
     {sidebar&&<div className="sidebar-scrim" onClick={closeSidebar}/>}
     <aside ref={sidebarRef} id="workspace-navigation" className={'sidebar '+(sidebar?'sidebar-open':'')}><div className="sidebar-brand"><Brand/><span className="workspace-label">DOCUMENT WORKSPACE</span></div><div className="workspace-switch"><span className="workspace-mark"><Building2 size={18}/></span><div><strong>PLN Distribusi</strong><span>Workspace internal</span></div><Badge tone="green">Aktif</Badge></div><div className="nav-label">WORKSPACE</div><nav>{NAV.map(({key,label,icon:Icon})=><button key={key} onClick={()=>navigate(key)} className={'nav-item '+(page===key?'active':'')}><Icon size={19} strokeWidth={1.7}/><span>{label}</span>{key==='generate'&&data.records.length>0&&<span className="nav-count">{data.records.length}</span>}</button>)}</nav><div className="nav-separator"/><button className={'nav-item '+(page==='settings'?'active':'')} onClick={()=>navigate('settings')}><Settings2 size={19} strokeWidth={1.7}/><span>Pengaturan</span></button><div className="sidebar-spacer"/><div className="sidebar-help"><span className="spark-symbol">✳</span><h4>Lebih sedikit salin-tempel.<br/>Lebih banyak yang selesai.</h4><p>Kenali alur kerja dokumen Anda.</p><button onClick={()=>{if(sidebar)closeSidebar();setHelp(true);}}>Panduan penggunaan <ArrowUpRight size={15}/></button></div><div className="sidebar-user"><div className="avatar">{user.name.split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()}</div><div><strong>{user.name}</strong><span>{user.roles.includes('admin')?'Administrator':user.roles.includes('reviewer')?'Pemeriksa':'Operator'}</span></div><button className="icon-button" aria-label="Keluar akun" title="Keluar" disabled={loggingOut} onClick={logout}><LogOut size={16}/></button></div></aside>
     <div className="main-shell"><header className="topbar"><div className="breadcrumb"><button ref={menuButton} className="icon-button mobile-menu" aria-label={sidebar?"Tutup navigasi":"Buka navigasi"} aria-controls="workspace-navigation" aria-expanded={sidebar} onClick={()=>sidebar?closeSidebar():setSidebar(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={13}/><strong>{PAGE_NAMES[page]}</strong></div><div className="topbar-actions"><span className="today">{new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date())}</span><span className="topbar-divider"/><button className="icon-button" aria-label="Panduan penggunaan" onClick={()=>setHelp(true)}><HelpCircle size={18}/></button><button className="icon-button notification-button" aria-label="Lihat aktivitas" onClick={()=>setActivity(true)}><Bell size={18}/>{running&&<i/>}</button><button type="button" className="avatar profile-button" aria-label="Profil akun" aria-haspopup="dialog" title="Profil akun" onClick={()=>setProfileOpen(true)}>{user.name[0].toUpperCase()}</button></div></header>
     <main className={'main-content '+(page==='generate'?'generate-content':'')}>
+    {workspaceReady?<Suspense fallback={<WorkspaceLoading/>}>
     {page==='home'&&<>
       <div className="page-title"><div><div className="eyebrow">RUANG KERJA DOKUMEN</div><h1>Semua berawal dari data yang rapi<span className="title-dot">.</span></h1><p>Selamat datang, {user.name.split(' ')[0]}. Mari buat pekerjaan administrasi lebih ringan.</p></div><Button onClick={startNewProcess} disabled={!hasRole(user,'operator')||busy}><Plus size={17}/> Buat dokumen</Button></div>
       <section className="hero"><div className="hero-copy"><span className="hero-kicker"><span className="status-dot"/> EXCEL KE BERITA ACARA</span><h2>Dokumen rapi.<br/>Pekerjaan lebih ringan.</h2><p>Ubah data pekerjaan menjadi berita acara yang<br className="desktop-break"/> konsisten, terverifikasi, dan siap ditandatangani.</p><div className="hero-actions"><Button onClick={()=>fileInput.current?.click()} disabled={busy||!hasRole(user,'operator')}><Upload size={16}/> Unggah Excel <ArrowRight size={16}/></Button>{(data.records.length>0||data.sampleAvailable)&&<button className="hero-link" disabled={busy||!hasRole(user,'operator')} onClick={data.records.length?()=>navigate('generate'):importSample}>{data.records.length?'Lanjutkan pekerjaan':'Coba dengan file contoh'} <ArrowUpRight size={14}/></button>}</div><div className="hero-supported"><FileSpreadsheet size={13}/><span>Mendukung .xlsx dan .xls</span><span className="tiny-dot"/><span>2 format berita acara</span></div></div><DocumentArt/></section>
@@ -127,6 +133,7 @@ export default function Home() {
     {page==='masters'&&<Masters data={data} user={user} refresh={refresh} notify={notify} target={masterTarget} onBack={masterTarget?()=>{setMasterTarget(null);navigate('generate');}:undefined}/>}
     {page==='settings'&&<Settings data={data} user={user} refresh={refresh} notify={notify}/>}
     {page==='history'&&<ProcessHistory data={data} refresh={refresh} notify={notify} newProcess={startNewProcess} openJob={openJob} onDeleted={historyDeleted}/>}
+    </Suspense>:workspaceError?<div className="callout warning" role="alert"><AlertTriangle size={19}/><div><strong>Data ruang kerja belum dapat dimuat</strong><p>{workspaceError}</p><Button variant="secondary" onClick={()=>void refresh().catch(()=>{})}><RefreshCw size={14}/> Coba lagi</Button></div></div>:<WorkspaceLoading/>}
     </main><footer className="workspace-footer"><span>arus. <span>Ruang kerja dokumen yang lebih teratur.</span></span><span><span className="status-dot"/> Workspace tersimpan secara lokal</span></footer></div>
     {toast&&<div className={'toast '+(toast.error?'toast-error':'')} role="status">{toast.error?<AlertTriangle size={19}/>:<Check size={19}/>}<span>{toast.text}</span><button className="icon-button" aria-label="Tutup notifikasi" onClick={()=>setToast(null)}><X size={16}/></button></div>}
     {busy&&<div className="busy-indicator" role="status"><LoaderCircle size={16} className="spin"/> Memproses…</div>}
@@ -146,6 +153,9 @@ export default function Home() {
     {help&&<Modal title="Alur kerja yang terjaga" description="Dari file Excel hingga surat siap ditandatangani." onClose={()=>setHelp(false)}><div className="guide-steps">{[['01','Unggah data pekerjaan','Pilih XLS/XLSX, periksa sheet serta pemetaan kolom. Header dan total tidak ikut menjadi pekerjaan.'],['02','Lengkapi & verifikasi','Isi data surat dan rincian aktiva. Periksa status khusus, WO berulang, dan volume nol.'],['03','Periksa kedua surat','Lihat PDF draf, ajukan, lalu minta Pemeriksa menyetujui isinya. Perubahan data membatalkan persetujuan.'],['04','Terbitkan & unduh','Terbitkan pekerjaan yang sudah disetujui. Unduh PDF dan formulir Excel dari Riwayat, atau ambil semuanya dalam satu ZIP.']].map(([n,t,p])=><div key={n}><span>{n}</span><div><h3>{t}</h3><p>{p}</p></div></div>)}</div><div className="callout"><ShieldCheck size={18}/><p>Admin menyiapkan profil ULP dan mengesahkan kedua template melalui Template & Master sebelum penerbitan final.</p></div></Modal>}
     {activity&&<Modal title="Aktivitas workspace" description="Ringkasan proses dan unggahan terbaru." onClose={()=>setActivity(false)}>{!data.jobs.length&&!data.batches.length?<Empty title="Belum ada aktivitas" description="Unggahan dan proses penerbitan Anda akan muncul di sini."/>:<div className="activity-list">{data.jobs.slice(0,5).map(j=><button key={j.id} onClick={()=>{setActivity(false);navigate('history');openJob(j.id);}}><FileText size={20}/><div><strong>Penerbitan {j.items.length} pekerjaan</strong><small>{timeLabel(j.created)}</small></div><StatusBadge status={j.status}/></button>)}{data.batches.slice(0,5).map(b=><button key={b.id} onClick={()=>{openBatch(b.id);setActivity(false);}}><FileSpreadsheet size={20}/><div><strong>{b.name}</strong><small>{timeLabel(b.created)}</small></div><Badge tone="green">Diimpor</Badge></button>)}</div>}</Modal>}
   </div>;
+}
+function WorkspaceLoading(){
+  return <div className="panel delete-loading" role="status"><LoaderCircle className="spin" size={19}/> Memuat data ruang kerja…</div>;
 }
 function Auth({needsSetup,onLogin,notify,toast}:{needsSetup:boolean;onLogin:(u:User)=>void;notify:(m:string,e?:boolean)=>void;toast:{text:string;error:boolean}|null}) {
   const [name,setName]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false);

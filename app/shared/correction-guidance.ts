@@ -92,7 +92,7 @@ export function correctionGuidance(work:WorkView,issue:Issue,mode:Mode,mapping?:
     return action('Cocokkan jumlah dan kapasitas trafo dengan rincian pemasangan. Lengkapi rincian gardu pada tab Aktiva.',detail,{label:'Trafo pada gardu ini',value:transformerSummary(asset.transformers??[])});
   }
   if(Object.hasOwn(work.raw,field))return action('Cocokkan nilai dengan Excel atau dokumen pendukung. Simpan nilai yang benar beserta alasannya melalui Sumber & koreksi.',raw(field as SourceField));
-  if(isSignerName(field))return action('Isi nama petugas di Pemeriksaan Surat. Jika nama petugas sama untuk beberapa pekerjaan, gunakan Isi data yang sama sekaligus.',{label:correctionFieldLabel(field),value:'Diisi manual'});
+  if(isSignerName(field))return action('Perbaiki nama di Pemeriksaan Surat atau kosongkan jika akan diisi saat penandatanganan.',letter(field as keyof Supplement));
   if(Object.hasOwn(work.supplement,field))return action('Periksa nilai pada Excel atau dokumen pendukung, lalu lengkapi isian yang sesuai pada Data surat.',letter(field as keyof Supplement));
   return action('Cocokkan temuan dengan baris sumber dan dokumen realisasi. Perbarui data terkait atau catat hasil pemeriksaannya.');
 }

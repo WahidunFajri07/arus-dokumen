@@ -23,10 +23,10 @@ test('guided import reads workbook dates and companion data while leaving names 
   const setup=await req('/auth/setup','POST',{name:'WORKFLOW ADMIN UJI',email:'flow@arus.test',password:'workflow-test-password'});cookie=setup.response.headers.get('set-cookie')!.split(';')[0];
   const imported=await upload(true);assert.equal(imported.count,10);assert.equal(imported.completed,10);
   let ws=await ok('/workspace');
-  for(const w of ws.records){assert.match(w.supplement.numberPT,/BA.PT/);assert.equal(w.supplement.party1Name,'');assert.match(w.supplement.spkFull,/DUMMY/);assert.equal(w.supplement.datePT.slice(0,7),'2026-02');assert.equal(w.supplement.datePT,w.supplement.dateSTOP);assert.equal(w.assetsConfirmed,false);assert(!w.assets.some((a:any)=>a.state==='unknown'));assert(!w.issues.some((i:any)=>i.code==='V-13'||i.field==='transformers'));assert(w.issues.some((i:any)=>i.field==='party1Name'));assert(w.issues.some((i:any)=>i.field==='assets'));}
+  for(const w of ws.records){assert.match(w.supplement.numberPT,/BA.PT/);assert.equal(w.supplement.party1Name,'');assert.match(w.supplement.spkFull,/DUMMY/);assert.equal(w.supplement.datePT.slice(0,7),'2026-02');assert.equal(w.supplement.datePT,w.supplement.dateSTOP);assert.equal(w.assetsConfirmed,false);assert(!w.assets.some((a:any)=>a.state==='unknown'));assert(!w.issues.some((i:any)=>i.code==='V-13'||i.field==='transformers'));assert(!w.issues.some((i:any)=>i.field==='party1Name'));assert(w.issues.some((i:any)=>i.field==='assets'));}
   const underground=ws.records.find((w:any)=>w.raw.wo==='DUMMY-WO-2026-007');assert.equal(underground.assets.find((a:any)=>a.type==='SKTM').quantity,.1);assert.equal(underground.assets.find((a:any)=>a.type==='SUTM').state,'na');
   assert(ws.profiles.every((p:any)=>!p.confirmed&&!p.officials?.length));assert(ws.templates.every((t:any)=>!t.active));
-  const first=ws.records[0];assert.equal(nextTask(first).tab,'surat');assert.equal(issueGroup({code:'V-17',field:'startDate'} as any),'surat');
+  const first=ws.records[0];assert.equal(nextTask(first).tab,'assets');assert.equal(issueGroup({code:'V-17',field:'startDate'} as any),'surat');
   assert.equal(first.supplementSources.datePT.kind,'excel');assert.equal(first.supplementSources.datePT.value,first.supplement.datePT);assert.match(first.supplementSources.datePT.label,/DATA DUMMY, O6/);
   assert.equal((await req(`/records/${first.id}/submit`,'POST',{mode:'paket',revision:first.revision})).response.status,400);
   const recordIds=ws.records.map((w:any)=>w.id);

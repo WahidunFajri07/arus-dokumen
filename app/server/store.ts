@@ -50,9 +50,16 @@ export function saveWork(work: Work) {
 }
 export function profiles(): Profile[] { return (db.prepare('SELECT data FROM profiles').all() as any[]).map(r=>JSON.parse(r.data)); }
 export function templates(): Template[] { return (db.prepare('SELECT data FROM templates ORDER BY kind').all() as any[]).map(r=>JSON.parse(r.data)); }
-export function templateOptions():Template[] {const all=new Map((db.prepare('SELECT data FROM template_library ORDER BY rowid DESC').all() as any[]).map(r=>{const t=JSON.parse(r.data) as Template;return [t.id!,t] as const;}));for(const t of templates())all.set(t.id||'default-'+t.kind,{...t,id:t.id||'default-'+t.kind});return [...all.values()];}
+export function templateOptions(defaults=templates()):Template[] {const all=new Map((db.prepare('SELECT data FROM template_library ORDER BY rowid DESC').all() as any[]).map(r=>{const t=JSON.parse(r.data) as Template;return [t.id!,t] as const;}));for(const t of defaults)all.set(t.id||'default-'+t.kind,{...t,id:t.id||'default-'+t.kind});return [...all.values()];}
 export function getTemplateById(templateId:string):Template|undefined {return templateOptions().find(t=>t.id===templateId);}
-export function templatesFor(work:Work):Template[] {return templates().map(fallback=>{const selected=work.templateSelection?.[fallback.kind];if(!selected)return fallback;const t=getTemplateById(selected);return t?.kind===fallback.kind?t:{...fallback,id:selected,active:false,deleted:true};});}
+export function templatesFor(work:Work,defaults=templates(),catalogue?:ReadonlyMap<string|undefined,Template>):Template[] {
+  return defaults.map(fallback=>{
+    const selected=work.templateSelection?.[fallback.kind];
+    if(!selected)return fallback;
+    const t=catalogue?catalogue.get(selected):getTemplateById(selected);
+    return t?.kind===fallback.kind?t:{...fallback,id:selected,active:false,deleted:true};
+  });
+}
 export function saveTemplate(template:Template,asDefault=false) {
   const next={...template,id:template.id||'default-'+template.kind};
   const data=JSON.stringify(next);
@@ -62,14 +69,14 @@ export function saveTemplate(template:Template,asDefault=false) {
 }
 export function nextTemplateVersion(kind:Template['kind']) {return Math.max(0,...templateOptions().filter(t=>t.kind===kind).map(t=>t.version))+1;}
 export function profileFor(work: Work): Profile | undefined { return profiles().find(p=>p.ulp===work.raw.ulp); }
-export function snapshot(work: Work, mode: string) {
-  const selected=templatesFor(work);
+type DocumentMasters={profile?:Profile;templates:Template[]};
+export function snapshot(work: Work, mode: string, {profile,templates:selected}:DocumentMasters={profile:profileFor(work),templates:templatesFor(work)}) {
   const supplement=letterSupplement(work);
-  return {work:{...work,supplement,approval:null,submitted:false},profile:profileFor(work),templates:selected.map(({profileSuggestions,...template})=>template),mode};
+  return {work:{...work,supplement,approval:null,submitted:false},profile,templates:selected.map(({profileSuggestions,...template})=>template),mode};
 }
-export function approvalHash(work: Work, mode: string) {
+export function approvalHash(work: Work, mode: string, masters?:DocumentMasters) {
   const {volumeSources,garduImport,...record}=work;
-  return hash(JSON.stringify(snapshot(record,mode)));
+  return hash(JSON.stringify(snapshot(record,mode,masters)));
 }
 export function transaction<T>(fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');

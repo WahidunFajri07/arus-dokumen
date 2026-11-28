@@ -5,7 +5,7 @@ export function TemplateFit({works,template,kind,mode}:{works:WorkView[];templat
   if(!works.length)return null;
   const fits=works.map(w=>assessTemplateFit(w,w.profile,template,kind,mode));
   const fields=new Map<string,{label:string;available:number;master:number;missing:number;review:number;source:Set<string>}>();
-  for(const fit of fits)for(const f of fit.fields){const row=fields.get(f.field)??{label:f.label,available:0,master:0,missing:0,review:0,source:new Set<string>()};row[f.status]++;row.source.add(f.source);fields.set(f.field,row);}
+  for(const fit of fits)for(const f of fit.fields){const row=fields.get(f.field)??{label:f.label,available:0,master:0,missing:0,review:0,source:new Set<string>()};if(f.status!=='optional')row[f.status]++;row.source.add(f.source);fields.set(f.field,row);}
   const missing=[...fields.values()].filter(f=>f.missing>0).length,master=[...fields.values()].filter(f=>f.master>0).length,review=[...fields.values()].filter(f=>f.review>0).length,unsupported=[...new Set(fits.flatMap(f=>f.unsupportedAssets))];
   return <div className="template-fit" aria-label={`Kecocokan ${kind==='pt'?'Pemasukan Tegangan':'STOP'}`}><strong>{template.title}</strong><p>{fits.length} pekerjaan · {missing} jenis data perlu dilengkapi · {master} dapat diambil dari master{review?` · ${review} perlu diperiksa`:''}</p>
     {!!unsupported.length&&<div className="callout warning"><p>Template ini belum menampung aktiva {unsupported.join(', ')}. Pilih format yang memuat jenis tersebut atau seluruh rincian aktiva.</p></div>}
