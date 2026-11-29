@@ -77,6 +77,15 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
     const updated=await ok('/records/'+work.id,'PATCH',{revision:work.revision,supplement,assets,assetsConfirmed:true});
     assert.equal(updated.status,'ready',JSON.stringify(updated.issues));
     assert.equal((await request('/records/'+work.id,'PATCH',{revision:work.revision,supplement:{makerName:'STALE'}})).res.status,409);
+    if(index===0){
+      const url=base+`/records/${work.id}/preview`;
+      const headers={Cookie:cookie};
+      assert.equal((await fetch(url+`?kind=stop&mode=stop&revision=${work.revision}`,{headers})).status,409);
+      assert.equal((await fetch(url+'?kind=pt&mode=stop',{headers})).status,400);
+      const current=await fetch(url+`?kind=stop&mode=stop&revision=${updated.revision}`,{headers});
+      assert.equal(current.status,200);
+      assert.equal(Buffer.from(await current.arrayBuffer()).subarray(0,4).toString(),'%PDF');
+    }
     await ok(`/records/${work.id}/submit`,'POST',{mode:'paket',revision:updated.revision});
     await ok(`/records/${work.id}/approve`,'POST',{mode:'paket',revision:updated.revision});
   }

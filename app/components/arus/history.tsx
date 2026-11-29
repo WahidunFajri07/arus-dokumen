@@ -35,7 +35,7 @@ export function ProcessHistory(p:Props) {
         <div><h3>Proses penerbitan</h3><p>Menghapus proses akan menghapus hasilnya dan melepas nomor surat terkait.</p></div>
         <div className="button-group">
           <button className="icon-button" aria-label="Muat ulang riwayat" onClick={()=>p.refresh().catch(e=>p.notify(e.message,true))}><RefreshCw size={16}/></button>
-          <Button variant="secondary" className="danger-action" disabled={!finished.length} onClick={()=>setDeleting(finished.map(job=>job.id))}><Trash2 size={14}/> Bersihkan riwayat</Button>
+          <Button variant="secondary" className="danger-action" disabled={!finished.length} onClick={()=>setDeleting(finished.map(job=>job.id))}><Trash2 size={14}/> Hapus proses selesai</Button>
         </div>
       </div>
       {!p.data.jobs.length?<Empty title="Riwayat Anda kosong" description="Proses penerbitan akan tampil di sini." action={<Button variant="secondary" onClick={p.newProcess}><Plus size={15}/> Mulai proses baru</Button>}/>:

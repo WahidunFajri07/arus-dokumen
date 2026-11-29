@@ -59,3 +59,54 @@
 .modal-footer>.button-group:has(.zip-download){align-items:flex-start;flex-wrap:wrap}
 .process-result-actions{align-items:flex-start}
 @media(max-width:760px){.process-result-actions .zip-download,.process-result-actions .zip-download-options{width:100%}}
+
+.workflow-steps>button strong { font-size: 13px; }
+.workflow-steps>button small, .workflow-intro>p, .workflow-check-item p,
+.template-fit>p, .workflow-proof-summary dt { color: var(--muted); font-size: 12px; }
+.workflow-intro>p, .workflow-check-item p { line-height: 1.5; }
+.workflow-check-item strong, .workflow-task, .workflow-proof-summary dd { font-size: 12px; }
+.workflow-task { color: #684c13; }
+.workflow-task.done { color: #28583f; }
+.work-table th { color: var(--muted); font-size: 10px; }
+.work-table td, .work-table .wo-button, .work-table .customer-name { font-size: 13px; }
+.work-table td small, .work-table .work-customer-cell small { font-size: 11px; }
+.work-table .wo-button { color: var(--green-dark); }
+.work-table .work-mobile-details { display: none; }
+.table-filters input, .table-filters>select { color: var(--text); font-size: 13px; min-height: 40px; }
+.workflow-footer>div>span { color: var(--muted); font-size: 12px; }
+.workflow-preview-progress { margin: 14px 18px 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.workflow-preview-progress .text-button { display: block; color: #8a362d; text-align: left; margin-top: 7px; }
+
+@media (max-width: 800px) {
+  .workflow-steps>button { min-height: 58px; }
+  .workflow-steps>button small { display: none; }
+  .workflow-steps>button strong { font-size: 12px; }
+  .workflow-footer { position: static; }
+  .workflow-footer .button { min-height: 44px; white-space: normal; }
+  .workflow-footer>div>.button { font-size: 12px; }
+  .selection-footer>div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .work-table { table-layout: fixed; min-width: 0; }
+  .work-table .work-desktop-details, .work-table .work-customer-cell,
+  .work-table .work-data-number, .work-table .work-task-cell { display: none; }
+  .work-table .work-mobile-details { display: block; }
+  .work-table .work-mobile-number { display: inline; }
+  .work-mobile-number::before { content: ' · '; }
+  .work-table .checkbox-cell { width: 48px !important; padding-left: 12px !important; }
+  .work-table .checkbox-cell input { width: 21px; height: 21px; }
+  .work-table th:last-child { width: 80px; }
+  .work-table td { padding: 10px 6px; }
+  .work-table .work-primary-cell { overflow-wrap: anywhere; }
+  .work-table .wo-button { min-height: 27px; white-space: normal; text-align: left; }
+  .work-table .work-mobile-details strong { display: block; margin: 6px 0; line-height: 1.4; }
+  .work-table .work-mobile-status .badge {
+    max-width: 100%;
+    font-size: 11px;
+    white-space: normal;
+    align-items: baseline;
+  }
+  .work-table .row-actions { display: grid; justify-items: stretch; gap: 1px; }
+  .work-table .row-actions>button { min-height: 42px; justify-content: center; }
+  .workflow-data-layout .work-table .row-actions .text-button { font-size: 12px; }
+  .work-table .row-actions .icon-button { width: 100%; }
+  .preview-toolbar .icon-button { width: 40px; height: 40px; }
+}

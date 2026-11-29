@@ -17,39 +17,98 @@ export function Field({label,hint,children,className='',controlAction}:{label:st
     {hint&&<small id={fieldId+'-hint'}>{hint}</small>}
   </div>;
 }
-export function Modal({title,description,children,onClose,wide=false,footer}:{title:string;description?:string;children:ReactNode;onClose:()=>void;wide?:boolean;footer?:ReactNode}) {
-  const ref=useRef<HTMLDivElement>(null),closeRef=useRef(onClose);closeRef.current=onClose;
-  useEffect(()=> {
-    const prior=document.activeElement as HTMLElement;const old=document.body.style.overflow;document.body.style.overflow='hidden';
-    ref.current?.querySelector<HTMLElement>('[data-autofocus], input, button, select')?.focus();
-    const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape')closeRef.current();if(e.key==='Tab'){const items=[...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')].filter(el=>el.offsetParent!==null);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};
-    document.addEventListener('keydown',onKey);return()=>{document.body.style.overflow=old;document.removeEventListener('keydown',onKey);prior?.focus();};
+export function Modal({title,description,children,onClose,wide=false,footer,className=''}:{title:string;description?:string;children:ReactNode;onClose:()=>void;wide?:boolean;footer?:ReactNode;className?:string}) {
+  const ref=useRef<HTMLDivElement>(null),closeRef=useRef(onClose),titleId=useId();
+  closeRef.current=onClose;
+  useEffect(()=>{
+    const dialog=ref.current!;
+    const tabbable=()=>Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button, input, select, textarea, a[href], summary, [tabindex]',
+    )).filter(el=>el.tabIndex>=0&&!el.matches(':disabled')&&el.getClientRects().length>0);
+    const prior=document.activeElement as HTMLElement|null;
+    const initial=dialog.querySelector<HTMLElement>('[data-autofocus]')??tabbable()[0]??dialog;
+    initial.focus({preventScroll:true});
+
+    const onKey=(event:KeyboardEvent)=>{
+      const dialogs=Array.from(document.querySelectorAll<HTMLElement>('.modal')).filter(el=>el.getClientRects().length>0);
+      if(dialogs.at(-1)!==dialog||event.defaultPrevented)return;
+      if(event.key==='Escape'){
+        event.preventDefault();
+        closeRef.current();
+      }
+      if(event.key!=='Tab')return;
+      const items=tabbable(),first=items[0],last=items.at(-1);
+      const focused=document.activeElement;
+      if(!items.length||focused===dialog||!dialog.contains(focused)||(event.shiftKey?focused===first:focused===last)){
+        event.preventDefault();
+        ((event.shiftKey?last:first)??dialog).focus();
+      }
+    };
+    document.addEventListener('keydown',onKey);
+    return()=>{
+      document.removeEventListener('keydown',onKey);
+      if(prior?.isConnected)prior.focus({preventScroll:true});
+    };
   },[]);
-  return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div className={'modal '+(wide?'modal-wide':'')} ref={ref} role="dialog" aria-modal="true" aria-labelledby="dialog-title"><header className="modal-header"><div><h2 id="dialog-title">{title}</h2>{description&&<p>{description}</p>}</div><button className="icon-button" aria-label="Tutup dialog" onClick={onClose}><X size={20}/></button></header><div className="modal-body">{children}</div>{footer&&<footer className="modal-footer">{footer}</footer>}</div></div>;
+  return <div className={`modal-backdrop ${className}`} onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div className={'modal '+(wide?'modal-wide':'')} ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}><header className="modal-header"><div><h2 id={titleId}>{title}</h2>{description&&<p>{description}</p>}</div><button className="icon-button" aria-label="Tutup dialog" onClick={onClose}><X size={20}/></button></header><div className="modal-body">{children}</div>{footer&&<footer className="modal-footer">{footer}</footer>}</div></div>;
 }
 export function Empty({title,description,action}:{title:string;description:string;action?:ReactNode}) {return <div className="empty"><div className="empty-icon"><FileText size={27} strokeWidth={1.4}/></div><h3>{title}</h3><p>{description}</p>{action}</div>;}
 export function DocumentArt() {return <div className="document-art" aria-hidden="true"><span className="orbit orbit-one"/><span className="orbit orbit-two"/><div className="floating-tag"><Check size={13}/> Data terverifikasi</div><div className="mini-sheet back-sheet"><div className="mini-logo"/><div className="mini-line long"/><div className="mini-line"/></div><div className="mini-sheet front-sheet"><div className="mini-letterhead"><div className="mini-logo"/><span>PT. PLN (PERSERO)<br/>DISTRIBUSI JAWA BARAT</span></div><div className="mini-title">BERITA ACARA<br/>SERAH TERIMA OPERASI</div><div className="mini-line long"/><div className="mini-line long"/><div className="mini-line"/><div className="mini-table">{Array.from({length:4},(_,i)=><i key={i}/>)}</div><div className="mini-signatures"><span/><span/></div></div><span className="art-badge"><ArrowUpRight size={22}/></span></div>;}
-export function PDFPreview({recordId,revision,kind:chosenKind,mode,onKindChange}:{recordId?:string;revision?:number;kind:Kind;mode:Mode;onKindChange:(kind:Kind)=>void}) {
-  const kind=mode==='paket'?chosenKind:mode;
-  const canvas=useRef<HTMLCanvasElement>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[pages,setPages]=useState(1),[page,setPage]=useState(1),[scale,setScale]=useState(1);
-  useEffect(()=>setPage(1),[recordId,kind]);
-  useEffect(()=> {
-    if(!recordId)return;
-    let gone=false,task:any;
-    setBusy(true);setError('');
-    (async()=> {
+export function previewUrl(recordId:string,revision:number,mode:Mode,kind:Kind) {
+  return `/api/records/${recordId}/preview?revision=${revision}&mode=${mode}&kind=${kind}`;
+}
+type PreviewStatus='ready'|'error';
+
+export function PDFPreview({url,kind,mode,onKindChange,onResult,onRefresh}:{url:string;kind:Kind;mode:Mode;onKindChange:(kind:Kind)=>void;onResult:(url:string,status:PreviewStatus)=>void;onRefresh:()=>Promise<void>}) {
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const [position,setPosition]=useState({url,page:1}),[scale,setScale]=useState(1),[attempt,setAttempt]=useState(0);
+  const page=position.url===url?position.page:1;
+  const setPage=(page:number)=>setPosition({url,page});
+  const [result,setResult]=useState<{key:string;pages:number;error?:'stale'|'unavailable'}>();
+  const key=`${url}:${page}:${attempt}`;
+  const current=result?.key===key?result:undefined;
+
+  useEffect(()=>{
+    let gone=false;
+    let task:ReturnType<typeof import('pdfjs-dist')['getDocument']>|undefined;
+    (async()=>{
       const pdfjs=await import('pdfjs-dist');
-      pdfjs.GlobalWorkerOptions.workerSrc='/pdf.worker.min.mjs';
-      task=pdfjs.getDocument({url:`/api/records/${recordId}/preview?kind=${kind}&revision=${revision}`,withCredentials:true});
-      const pdf=await task.promise;
       if(gone)return;
-      setPages(pdf.numPages);
-      const p=await pdf.getPage(Math.min(page,pdf.numPages)),viewport=p.getViewport({scale:1.5});
+      pdfjs.GlobalWorkerOptions.workerSrc='/pdf.worker.min.mjs';
+      task=pdfjs.getDocument({url,withCredentials:true});
+      const pdf=await task.promise;
+      const sheet=await pdf.getPage(Math.min(page,pdf.numPages));
       if(gone||!canvas.current)return;
-      canvas.current.width=viewport.width;canvas.current.height=viewport.height;
-      await p.render({canvas:canvas.current,canvasContext:canvas.current.getContext('2d')!,viewport}).promise;
-    })().catch(e=>{if(!gone)setError('Pratinjau belum dapat dimuat. Buka PDF untuk melihat dokumen.');}).finally(()=>{if(!gone)setBusy(false);});
-    return()=>{gone=true;task?.destroy();};
-  },[recordId,revision,kind,page]);
-  return <section className="preview-panel"><header className="preview-header"><div className="eyebrow">PRATINJAU DOKUMEN</div><Badge tone="amber">Draf</Badge></header>{mode==='paket'&&<div className="segmented" role="group" aria-label="Jenis surat untuk pratinjau"><button className={kind==='pt'?'active':''} aria-pressed={kind==='pt'} onClick={()=>onKindChange('pt')}>Pemasukan Tegangan</button><button className={kind==='stop'?'active':''} aria-pressed={kind==='stop'} onClick={()=>onKindChange('stop')}>BA STOP</button></div>}<div className="preview-toolbar"><span>{recordId?`Halaman ${page} dari ${pages}`:'Belum ada dokumen'}</span><div><button className="icon-button" aria-label="Perkecil pratinjau" onClick={()=>setScale(s=>Math.max(.65,s-.1))} disabled={!recordId||scale<=.65}>−</button><span>{Math.round(scale*100)}%</span><button className="icon-button" aria-label="Perbesar pratinjau" onClick={()=>setScale(s=>Math.min(1.5,s+.1))} disabled={!recordId||scale>=1.5}>+</button>{recordId&&<a className="icon-button" title="Buka PDF" aria-label="Buka PDF di tab baru" href={`/api/records/${recordId}/preview?kind=${kind}`} target="_blank" rel="noreferrer"><ExternalLink size={14}/></a>}</div></div><div className="pdf-stage">{recordId?<><canvas ref={canvas} style={{width:`${scale*100}%`}} aria-label="Pratinjau PDF berita acara"/>{busy&&<div className="preview-loading"><LoaderCircle size={20} className="spin"/> Memuat PDF…</div>}{error&&<p className="preview-error">{error}</p>}</>:<div className="preview-empty"><FileText size={38} strokeWidth={1}/><p>Pilih pekerjaan untuk melihat<br/>pratinjau suratnya.</p></div>}</div><footer className="preview-footer"><span><span className="status-dot"/> Isi mengikuti data pekerjaan</span>{pages>1&&<div><button className="icon-button" aria-label="Halaman sebelumnya" disabled={page<=1} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={15}/></button><button className="icon-button" aria-label="Halaman berikutnya" disabled={page>=pages} onClick={()=>setPage(p=>p+1)}><ChevronRight size={15}/></button></div>}</footer></section>;
+      const viewport=sheet.getViewport({scale:1.5});
+      canvas.current.width=viewport.width;
+      canvas.current.height=viewport.height;
+      await sheet.render({canvas:canvas.current,canvasContext:canvas.current.getContext('2d')!,viewport}).promise;
+      if(!gone){setResult({key,pages:pdf.numPages});onResult(url,'ready');}
+    })().catch(error=>{
+      if(!gone){
+        setResult({key,pages:0,error:error?.status===409?'stale':'unavailable'});
+        onResult(url,'error');
+      }
+    });
+    return()=>{gone=true;void task?.destroy().catch(()=>{});};
+  },[url,page,key,onResult]);
+
+  const ready=!!current&&!current.error;
+  return <section className="preview-panel">
+    <header className="preview-header"><div className="eyebrow">PRATINJAU DOKUMEN</div><Badge tone="amber">Draf</Badge></header>
+    {mode==='paket'&&<div className="segmented" role="group" aria-label="Jenis surat untuk pratinjau"><button className={kind==='pt'?'active':''} aria-pressed={kind==='pt'} onClick={()=>onKindChange('pt')}>Pemasukan Tegangan</button><button className={kind==='stop'?'active':''} aria-pressed={kind==='stop'} onClick={()=>onKindChange('stop')}>BA STOP</button></div>}
+    <div className="preview-toolbar">
+      <span>{ready?`Halaman ${page} dari ${current.pages}`:'Pratinjau PDF'}</span>
+      <div><button className="icon-button" aria-label="Perkecil pratinjau" onClick={()=>setScale(s=>Math.max(.65,s-.1))} disabled={!ready||scale<=.65}>−</button><span>{Math.round(scale*100)}%</span><button className="icon-button" aria-label="Perbesar pratinjau" onClick={()=>setScale(s=>Math.min(1.5,s+.1))} disabled={!ready||scale>=1.5}>+</button><a className="icon-button" title="Buka PDF" aria-label="Buka PDF di tab baru" href={url} target="_blank" rel="noreferrer"><ExternalLink size={14}/></a></div>
+    </div>
+    <div className="pdf-stage" aria-busy={!current}>
+      <canvas ref={canvas} style={{width:`${scale*100}%`}} hidden={!ready} aria-label="Pratinjau PDF berita acara"/>
+      {!current&&<div className="preview-loading" role="status"><LoaderCircle size={20} className="spin"/> Memuat PDF…</div>}
+      {current?.error&&<div className="preview-error">
+        <p role="alert">{current.error==='stale'?'Data pekerjaan telah berubah. Muat ulang sebelum memeriksa surat.':'Pratinjau PDF gagal dimuat. Coba lagi atau buka PDF di tab baru.'}</p>
+        <Button variant="secondary" onClick={async()=>{if(current.error==='stale')await onRefresh().catch(()=>{});setAttempt(a=>a+1);}}>{current.error==='stale'?'Muat ulang data':'Coba lagi'}</Button>
+      </div>}
+    </div>
+    <footer className="preview-footer"><span><span className="status-dot"/> Isi mengikuti data pekerjaan</span>{ready&&current.pages>1&&<div><button className="icon-button" aria-label="Halaman sebelumnya" disabled={page<=1} onClick={()=>setPage(page-1)}><ChevronLeft size={15}/></button><button className="icon-button" aria-label="Halaman berikutnya" disabled={page>=current.pages} onClick={()=>setPage(page+1)}><ChevronRight size={15}/></button></div>}</footer>
+  </section>;
 }

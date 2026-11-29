@@ -12,7 +12,7 @@ export async function signInTestAdmin(page:Page,waitForWorkspace=true) {
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
   await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  if(waitForWorkspace)await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  if(waitForWorkspace)await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
 }
 
 export async function openLegacyBatch(page:Page) {

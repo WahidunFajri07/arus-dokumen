@@ -1,6 +1,6 @@
 'use client';
 import {lazy,Suspense,useState,useEffect,useRef,useCallback} from 'react';
-import {LayoutDashboard,Upload,Layers,History,Settings2,ArrowUpRight,ArrowRight,Plus,FileSpreadsheet,FileText,Search,ChevronRight,ChevronLeft,Download,MoreHorizontal,Check,AlertTriangle,ShieldCheck,HelpCircle,Bell,LogOut,Menu,X,Eye,EyeOff,Clock,FolderOpen,LoaderCircle,SlidersHorizontal,RefreshCw,Send,Building2,Trash2} from 'lucide-react';
+import {LayoutDashboard,Upload,Layers,History,Settings2,ArrowUpRight,ArrowRight,Plus,FileSpreadsheet,FileText,ChevronRight,Download,MoreHorizontal,Check,AlertTriangle,ShieldCheck,HelpCircle,Bell,LogOut,X,Eye,EyeOff,LoaderCircle,RefreshCw,Building2} from 'lucide-react';
 import {Brand,Button,Badge,StatusBadge,Modal,Field,Empty,DocumentArt} from '../components/arus/ui';
 import {RecordEditor} from '../components/arus/editor';
 import {NumberPlan} from '../components/arus/numbering';
@@ -20,11 +20,15 @@ const ProcessHistory=lazy(()=>import('../components/arus/history').then(module=>
 const NAV=[{key:'home',label:'Ikhtisar',icon:LayoutDashboard},{key:'generate',label:'Unggah & generate',icon:Upload},{key:'masters',label:'Template & master',icon:Layers},{key:'history',label:'Riwayat dokumen',icon:History}];
 const ROLE_NAMES:Record<User['roles'][number],string>={admin:'Administrator',operator:'Operator',reviewer:'Pemeriksa'};
 const PAGE_NAMES:Record<string,string>={home:'Ikhtisar',generate:'Unggah & generate',masters:'Template & master',history:'Riwayat dokumen',settings:'Pengaturan'};
+const MOBILE_NAV=[
+  {key:'home',label:'Ikhtisar',icon:LayoutDashboard},
+  {key:'generate',label:'Buat BA',icon:FileText},
+  {key:'history',label:'Riwayat',icon:History},
+];
 export default function Home() {
-  const [user,setUser]=useState<User|null>(null),[boot,setBoot]=useState(true),[needsSetup,setNeedsSetup]=useState(false),[data,setData]=useState<Workspace>(emptyWorkspace),[page,setPage]=useState('home'),[mode,setMode]=useState<Mode>('paket'),[busy,setBusy]=useState(false),[toast,setToast]=useState<{text:string;error:boolean}|null>(null),[help,setHelp]=useState(false),[activity,setActivity]=useState(false),[sidebar,setSidebar]=useState(false);
+  const [user,setUser]=useState<User|null>(null),[boot,setBoot]=useState(true),[needsSetup,setNeedsSetup]=useState(false),[data,setData]=useState<Workspace>(emptyWorkspace),[page,setPage]=useState('home'),[mode,setMode]=useState<Mode>('paket'),[busy,setBusy]=useState(false),[toast,setToast]=useState<{text:string;error:boolean}|null>(null),[help,setHelp]=useState(false),[activity,setActivity]=useState(false),[moreOpen,setMoreOpen]=useState(false);
   const [batch,setBatch]=useState(''),[selected,setSelected]=useState<Set<string>>(new Set()),[editing,setEditing]=useState<string|null>(null),[inspection,setInspection]=useState<any>(null),[bulk,setBulk]=useState(false),[selectedJob,setSelectedJob]=useState<any>(null);
   const fileInput=useRef<HTMLInputElement>(null),toastTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
-  const sidebarRef=useRef<HTMLElement>(null),menuButton=useRef<HTMLButtonElement>(null);
   const [profileOpen,setProfileOpen]=useState(false),[loggingOut,setLoggingOut]=useState(false);
   const [numberPlan,setNumberPlan]=useState(false);
   const [workspaceReady,setWorkspaceReady]=useState(false),[workspaceError,setWorkspaceError]=useState('');
@@ -32,6 +36,7 @@ export default function Home() {
   const [editingTab,setEditingTab]=useState('surat');
   const [masterTarget,setMasterTarget]=useState<MasterTarget|null>(null);
   const [workflowVersion,setWorkflowVersion]=useState(0);
+  const [workflowVisited,setWorkflowVisited]=useState(false);
   const workspaceRequest=useRef(0);
   const notify=useCallback((message:string,error=false)=>{setToast({text:message,error});if(toastTimer.current)clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),6500);},[]);
   const refresh=useCallback(async()=>{
@@ -50,37 +55,44 @@ export default function Home() {
           setUser(null);
           setNeedsSetup(false);
           setWorkspaceReady(false);
+          setWorkflowVisited(false);
+          setBatch('');
+          setSelected(new Set());
         }else setWorkspaceError((failure as Error).message);
       }
       throw failure;
     }
   },[mode]);
-  useEffect(()=>{api('/auth/session',{signal:AbortSignal.timeout(20_000)}).then(session=>{setUser(session.user);setNeedsSetup(session.needsSetup);const hash=location.hash.replace('#','');if(PAGE_NAMES[hash])setPage(hash);}).catch(()=>notify('Sesi belum dapat diperiksa. Coba masuk kembali.',true)).finally(()=>setBoot(false));},[]);
+  useEffect(()=>{api('/auth/session',{signal:AbortSignal.timeout(20_000)}).then(session=>{setUser(session.user);setNeedsSetup(session.needsSetup);}).catch(()=>notify('Sesi belum dapat diperiksa. Coba masuk kembali.',true)).finally(()=>setBoot(false));},[]);
   useEffect(()=>{if(user)refresh().catch(e=>notify(e.message,true));},[user,refresh]);
   const running=data.jobs.some(j=>['queued','running'].includes(j.status));
   useEffect(()=>{if(!running)return;const timer=setInterval(()=>refresh().catch(()=>{}),1800);return()=>clearInterval(timer);},[running,refresh]);
-  const closeSidebar=useCallback(()=>{
-    setSidebar(false);
-    menuButton.current?.focus();
+  useEffect(()=>{
+    const readPage=()=>{
+      const target=location.hash.slice(1);
+      setPage(Object.hasOwn(PAGE_NAMES,target)?target:'home');
+      setMoreOpen(false);
+    };
+    readPage();
+    window.addEventListener('hashchange',readPage);
+    return()=>window.removeEventListener('hashchange',readPage);
   },[]);
   useEffect(()=>{
-    if(!sidebar)return;
-    sidebarRef.current?.querySelector<HTMLButtonElement>('nav button')?.focus();
-    const handleEscape=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'&&!event.defaultPrevented){
-        event.preventDefault();
-        closeSidebar();
-      }
-    };
-    window.addEventListener('keydown',handleEscape);
-    return()=>window.removeEventListener('keydown',handleEscape);
-  },[sidebar,closeSidebar]);
-  const navigate=(next:string)=>{setPage(next);location.hash=next;if(sidebar)closeSidebar();};
+    if(page==='generate')setWorkflowVisited(true);
+    window.scrollTo(0,0);
+  },[page]);
+  const navigate=(next:string)=>{
+    setMoreOpen(false);
+    setPage(next);
+    if(location.hash!=='#'+next)location.hash=next;
+  };
   const resetProcess=()=>{if(user)try{sessionStorage.removeItem('arus.activeJob.'+user.id);}catch{}setSelected(new Set());setBatch('');setMode('paket');setMasterTarget(null);setWorkflowVersion(v=>v+1);};
   const startNewProcess=()=>{resetProcess();navigate('generate');};
   const openBatch=(id:string)=>{startNewProcess();setMode(mode);setBatch(id);};
   const historyDeleted=(result:{ids:string[];resetRecords:string[]})=>{
-    resetProcess();
+    let activeJob:string|null=null;
+    try{activeJob=user?sessionStorage.getItem('arus.activeJob.'+user.id):null;}catch{}
+    if(activeJob&&result.ids.includes(activeJob))resetProcess();
     setSelectedJob((old:any)=>old&&result.ids.includes(old.id)?null:old);
     setData(old=>{
       const jobs=old.jobs.filter(job=>!result.ids.includes(job.id));
@@ -117,24 +129,55 @@ export default function Home() {
   if(!user)return <Auth needsSetup={needsSetup} onLogin={u=>{setData(emptyWorkspace);setWorkspaceReady(false);setWorkspaceError('');setNeedsSetup(false);setUser(u);}} notify={notify} toast={toast}/>;
   return <div className="app-shell">
     <input ref={fileInput} type="file" accept=".xlsx,.xls" hidden onChange={e=>uploadFile(e.target.files?.[0])}/>
-    {sidebar&&<div className="sidebar-scrim" onClick={closeSidebar}/>}
-    <aside ref={sidebarRef} id="workspace-navigation" className={'sidebar '+(sidebar?'sidebar-open':'')}><div className="sidebar-brand"><Brand/><span className="workspace-label">DOCUMENT WORKSPACE</span></div><div className="workspace-switch"><span className="workspace-mark"><Building2 size={18}/></span><div><strong>PLN Distribusi</strong><span>Workspace internal</span></div><Badge tone="green">Aktif</Badge></div><div className="nav-label">WORKSPACE</div><nav>{NAV.map(({key,label,icon:Icon})=><button key={key} onClick={()=>navigate(key)} className={'nav-item '+(page===key?'active':'')}><Icon size={19} strokeWidth={1.7}/><span>{label}</span>{key==='generate'&&data.records.length>0&&<span className="nav-count">{data.records.length}</span>}</button>)}</nav><div className="nav-separator"/><button className={'nav-item '+(page==='settings'?'active':'')} onClick={()=>navigate('settings')}><Settings2 size={19} strokeWidth={1.7}/><span>Pengaturan</span></button><div className="sidebar-spacer"/><div className="sidebar-help"><span className="spark-symbol">✳</span><h4>Lebih sedikit salin-tempel.<br/>Lebih banyak yang selesai.</h4><p>Kenali alur kerja dokumen Anda.</p><button onClick={()=>{if(sidebar)closeSidebar();setHelp(true);}}>Panduan penggunaan <ArrowUpRight size={15}/></button></div><div className="sidebar-user"><div className="avatar">{user.name.split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()}</div><div><strong>{user.name}</strong><span>{user.roles.includes('admin')?'Administrator':user.roles.includes('reviewer')?'Pemeriksa':'Operator'}</span></div><button className="icon-button" aria-label="Keluar akun" title="Keluar" disabled={loggingOut} onClick={logout}><LogOut size={16}/></button></div></aside>
-    <div className="main-shell"><header className="topbar"><div className="breadcrumb"><button ref={menuButton} className="icon-button mobile-menu" aria-label={sidebar?"Tutup navigasi":"Buka navigasi"} aria-controls="workspace-navigation" aria-expanded={sidebar} onClick={()=>sidebar?closeSidebar():setSidebar(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={13}/><strong>{PAGE_NAMES[page]}</strong></div><div className="topbar-actions"><span className="today">{new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date())}</span><span className="topbar-divider"/><button className="icon-button" aria-label="Panduan penggunaan" onClick={()=>setHelp(true)}><HelpCircle size={18}/></button><button className="icon-button notification-button" aria-label="Lihat aktivitas" onClick={()=>setActivity(true)}><Bell size={18}/>{running&&<i/>}</button><button type="button" className="avatar profile-button" aria-label="Profil akun" aria-haspopup="dialog" title="Profil akun" onClick={()=>setProfileOpen(true)}>{user.name[0].toUpperCase()}</button></div></header>
+    <aside className="sidebar">
+      <div className="sidebar-brand"><Brand/></div>
+      <div className="workspace-switch">
+        <span className="workspace-mark"><Building2 size={18}/></span>
+        <div><strong>PLN Distribusi</strong><span>Workspace internal</span></div>
+      </div>
+      <nav aria-label="Navigasi ruang kerja">
+        {NAV.map(({key,label,icon:Icon})=><button key={key} onClick={()=>navigate(key)} className={'nav-item '+(page===key?'active':'')} aria-current={page===key?'page':undefined}><Icon size={19} strokeWidth={1.7}/><span>{label}</span></button>)}
+        {hasRole(user,'admin')&&<><div className="nav-separator"/><button className={'nav-item '+(page==='settings'?'active':'')} aria-current={page==='settings'?'page':undefined} onClick={()=>navigate('settings')}><Settings2 size={19} strokeWidth={1.7}/><span>Pengaturan</span></button></>}
+      </nav>
+      <div className="sidebar-spacer"/>
+      <div className="sidebar-user"><div className="avatar">{user.name.split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()}</div><div><strong>{user.name}</strong><span>{user.roles.includes('admin')?'Administrator':user.roles.includes('reviewer')?'Pemeriksa':'Operator'}</span></div><button className="icon-button" aria-label="Keluar akun" title="Keluar" disabled={loggingOut} onClick={logout}><LogOut size={16}/></button></div>
+    </aside>
+    <div className="main-shell"><header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={13}/><strong>{PAGE_NAMES[page]}</strong></div><div className="topbar-actions"><span className="today">{new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date())}</span><span className="topbar-divider"/><button className="icon-button" aria-label="Panduan penggunaan" onClick={()=>setHelp(true)}><HelpCircle size={18}/></button><button className="icon-button notification-button" aria-label="Lihat aktivitas" onClick={()=>setActivity(true)}><Bell size={18}/>{running&&<i/>}</button><button type="button" className="avatar profile-button" aria-label="Profil akun" aria-haspopup="dialog" title="Profil akun" onClick={()=>setProfileOpen(true)}>{user.name[0].toUpperCase()}</button></div></header>
     <main className={'main-content '+(page==='generate'?'generate-content':'')}>
     {workspaceReady?<Suspense fallback={<WorkspaceLoading/>}>
     {page==='home'&&<>
-      <div className="page-title"><div><div className="eyebrow">RUANG KERJA DOKUMEN</div><h1>Semua berawal dari data yang rapi<span className="title-dot">.</span></h1><p>Selamat datang, {user.name.split(' ')[0]}. Mari buat pekerjaan administrasi lebih ringan.</p></div><Button onClick={startNewProcess} disabled={!hasRole(user,'operator')||busy}><Plus size={17}/> Buat dokumen</Button></div>
-      <section className="hero"><div className="hero-copy"><span className="hero-kicker"><span className="status-dot"/> EXCEL KE BERITA ACARA</span><h2>Dokumen rapi.<br/>Pekerjaan lebih ringan.</h2><p>Ubah data pekerjaan menjadi berita acara yang<br className="desktop-break"/> konsisten, terverifikasi, dan siap ditandatangani.</p><div className="hero-actions"><Button onClick={()=>fileInput.current?.click()} disabled={busy||!hasRole(user,'operator')}><Upload size={16}/> Unggah Excel <ArrowRight size={16}/></Button>{(data.records.length>0||data.sampleAvailable)&&<button className="hero-link" disabled={busy||!hasRole(user,'operator')} onClick={data.records.length?()=>navigate('generate'):importSample}>{data.records.length?'Lanjutkan pekerjaan':'Coba dengan file contoh'} <ArrowUpRight size={14}/></button>}</div><div className="hero-supported"><FileSpreadsheet size={13}/><span>Mendukung .xlsx dan .xls</span><span className="tiny-dot"/><span>2 format berita acara</span></div></div><DocumentArt/></section>
+      <div className="page-title"><div><h1>Ikhtisar</h1><p>Ringkasan impor, pemeriksaan, dan penerbitan berita acara.</p></div></div>
+      <section className="hero">
+        <div className="hero-copy">
+          <h2>Buat berita acara dari Excel</h2>
+          <p>Impor pekerjaan untuk menyiapkan BA Pemasukan Tegangan dan BA STOP.</p>
+          <div className="hero-actions">
+            {hasRole(user,'operator')&&<Button onClick={startNewProcess} disabled={busy}><Plus size={17}/> Buat dokumen</Button>}
+            {data.records.length>0?<button className="hero-link" onClick={()=>navigate('generate')}>Lanjutkan pekerjaan <ArrowRight size={14}/></button>:data.sampleAvailable&&hasRole(user,'operator')&&<button className="hero-link" disabled={busy} onClick={importSample}>Coba dengan file contoh <ArrowUpRight size={14}/></button>}
+          </div>
+        </div>
+        <DocumentArt/>
+      </section>
       <div className="stats-grid">{[{label:'Pekerjaan terimpor',value:data.records.length,sub:`${data.batches.length} batch data`,icon:FileSpreadsheet,color:'green'},{label:'Catatan pada sumber',value:sourceFlags.length,sub:'Status, volume nol, atau WO berulang',icon:AlertTriangle,color:'amber'},{label:'Pekerjaan disetujui',value:data.records.filter(r=>r.status==='approved').length,sub:'Siap diterbitkan menjadi PDF',icon:ShieldCheck,color:'green'},{label:'PDF dihasilkan',value:completePDFs,sub:'Tersimpan pada riwayat dokumen',icon:FileText,color:'blue'}].map(({label,value,sub,icon:Icon,color})=><div className="stat-card" key={label}><div><span>{label}</span><div className={'stat-icon '+color}><Icon size={18} strokeWidth={1.7}/></div></div><strong>{value.toLocaleString('id-ID')}</strong><small>{sub}</small></div>)}</div>
       <div className="dashboard-grid"><section className="panel recent-panel"><div className="panel-heading"><div><h3>Aktivitas terbaru</h3><p>Data pekerjaan yang terakhir Anda unggah.</p></div><button className="text-button" onClick={()=>navigate('generate')}>Lihat semua <ArrowUpRight size={14}/></button></div>{!data.batches.length?<Empty title="Ruang untuk pekerjaan pertama Anda" description={data.sampleAvailable?"Unggah Excel atau gunakan file contoh untuk mulai menyusun berita acara.":"Unggah Excel untuk mulai menyusun berita acara."} action={data.sampleAvailable&&<button className="text-button" onClick={importSample} disabled={busy||!hasRole(user,'operator')}>Gunakan file contoh <ArrowRight size={14}/></button>}/>:<div className="recent-list">{data.batches.slice(0,4).map(b=><button className="recent-row" key={b.id} onClick={()=>openBatch(b.id)}><div className="excel-icon"><FileSpreadsheet size={21}/></div><div className="recent-description"><strong>{b.name}</strong><span>{data.records.filter(r=>r.batchId===b.id).length} pekerjaan · {b.sheet}</span></div><div className="recent-state"><Badge tone="green">Impor selesai</Badge><time>{timeLabel(b.created)}</time></div><ChevronRight size={16}/></button>)}</div>}</section><section className="panel unit-panel"><div className="panel-heading"><div><h3>Pekerjaan per ULP</h3><p>Sebaran data yang telah diimpor.</p></div><Building2 size={18}/></div><div className="unit-bars">{data.profiles.map(p=>{const count=data.records.filter(r=>r.raw.ulp===p.ulp).length,max=Math.max(1,...data.profiles.map(p=>data.records.filter(r=>r.raw.ulp===p.ulp).length));return <div className="unit-bar" key={p.id}><div><span>{p.ulp.toLowerCase().replace(/\b\w/g,s=>s.toUpperCase())}</span><strong>{count}</strong></div><div className="bar-track"><span style={{width:`${count/max*100}%`}}/></div></div>;})}</div><footer>{data.records.length} pekerjaan di {new Set(data.records.map(r=>r.raw.ulp)).size} unit layanan</footer></section></div>
       <div className="bottom-note"><ShieldCheck size={15}/><span>Data sumber tetap tersimpan. Setiap perubahan dan persetujuan dapat ditelusuri.</span><span className="version-label">ARUS WORKSPACE · V1.0</span></div>
     </>}
-    {page==='generate'&&<DocumentWorkflow key={workflowVersion} newProcess={startNewProcess} data={data} user={user} mode={mode} setMode={setMode} batch={batch} setBatch={setBatch} selected={selected} setSelected={setSelected} upload={()=>fileInput.current?.click()} sample={importSample} busy={busy} edit={(id,tab)=>{setEditingTab(tab??'surat');setEditing(id);}} bulk={()=>setBulk(true)} number={()=>setNumberPlan(true)} remove={setDeleteTarget} setup={target=>{setMasterTarget(target);navigate('masters');}} history={()=>navigate('history')} refresh={refresh} notify={notify}/>}
+    {(workflowVisited||page==='generate')&&<div hidden={page!=='generate'}><DocumentWorkflow key={workflowVersion} visiblePage={page==='generate'} newProcess={startNewProcess} data={data} user={user} mode={mode} setMode={setMode} batch={batch} setBatch={setBatch} selected={selected} setSelected={setSelected} upload={()=>fileInput.current?.click()} sample={importSample} busy={busy} edit={(id,tab)=>{setEditingTab(tab??'surat');setEditing(id);}} bulk={()=>setBulk(true)} number={()=>setNumberPlan(true)} remove={setDeleteTarget} setup={target=>{setMasterTarget(target);navigate('masters');}} history={()=>navigate('history')} refresh={refresh} notify={notify}/></div>}
     {page==='masters'&&<Masters data={data} user={user} refresh={refresh} notify={notify} target={masterTarget} onBack={masterTarget?()=>{setMasterTarget(null);navigate('generate');}:undefined}/>}
     {page==='settings'&&<Settings data={data} user={user} refresh={refresh} notify={notify}/>}
     {page==='history'&&<ProcessHistory data={data} refresh={refresh} notify={notify} newProcess={startNewProcess} openJob={openJob} onDeleted={historyDeleted}/>}
     </Suspense>:workspaceError?<div className="callout warning" role="alert"><AlertTriangle size={19}/><div><strong>Data ruang kerja belum dapat dimuat</strong><p>{workspaceError}</p><Button variant="secondary" onClick={()=>void refresh().catch(()=>{})}><RefreshCw size={14}/> Coba lagi</Button></div></div>:<WorkspaceLoading/>}
     </main><footer className="workspace-footer"><span>arus. <span>Ruang kerja dokumen yang lebih teratur.</span></span><span><span className="status-dot"/> Workspace tersimpan secara lokal</span></footer></div>
+    <nav className="bottom-navigation" aria-label="Navigasi utama">
+      {MOBILE_NAV.map(({key,label,icon:Icon})=><button key={key} type="button" onClick={()=>navigate(key)} aria-current={page===key?'page':undefined}><span className="bottom-navigation-icon"><Icon size={21} aria-hidden="true"/></span><span>{label}</span></button>)}
+      <button type="button" aria-haspopup="dialog" aria-expanded={moreOpen} aria-current={page==='masters'||page==='settings'?'true':undefined} onClick={()=>setMoreOpen(true)}><span className="bottom-navigation-icon"><MoreHorizontal size={21} aria-hidden="true"/></span><span>Lainnya</span></button>
+    </nav>
+    {moreOpen&&<Modal title="Lainnya" className="navigation-sheet" onClose={()=>setMoreOpen(false)}>
+      <nav aria-label="Halaman lainnya" className="more-navigation">
+        <button type="button" aria-current={page==='masters'?'page':undefined} onClick={()=>navigate('masters')}><Layers size={21} aria-hidden="true"/> Template &amp; master <ChevronRight size={17} aria-hidden="true"/></button>
+        {hasRole(user,'admin')&&<button type="button" aria-current={page==='settings'?'page':undefined} onClick={()=>navigate('settings')}><Settings2 size={21} aria-hidden="true"/> Pengaturan <ChevronRight size={17} aria-hidden="true"/></button>}
+      </nav>
+    </Modal>}
     {toast&&<div className={'toast '+(toast.error?'toast-error':'')} role="status">{toast.error?<AlertTriangle size={19}/>:<Check size={19}/>}<span>{toast.text}</span><button className="icon-button" aria-label="Tutup notifikasi" onClick={()=>setToast(null)}><X size={16}/></button></div>}
     {busy&&<div className="busy-indicator" role="status"><LoaderCircle size={16} className="spin"/> Memproses…</div>}
     {editingRecord&&<RecordEditor initialTab={editingTab} record={editingRecord} matches={data.records.filter(w=>w.raw.wo===editingRecord.raw.wo)} batches={data.batches} user={user} mode={mode} onClose={()=>setEditing(null)} onRefresh={refresh} notify={notify}/>}

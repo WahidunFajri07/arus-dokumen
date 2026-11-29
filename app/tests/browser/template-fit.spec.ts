@@ -7,7 +7,7 @@ test('matching template shows only needed letter data and relevant assets, with 
   const setup=await page.getByRole('heading',{name:'Siapkan ruang kerja Anda.'}).isVisible();
   if(setup)await page.getByLabel('Nama lengkap',{exact:true}).fill('PENGGUNA UJI UI');
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   const headers={'X-Requested-With':'arus'},token=String(Date.now()),filename=`WO-fit-ui-${token}.xlsx`;
   const initial=await(await page.request.get('/api/workspace')).json(),p=initial.profiles.find((p:any)=>p.ulp==='CIREBON KOTA'),{id:profileId,version,...body}=p;
   expect((await page.request.put('/api/profiles/'+profileId,{headers,data:{...body,office:'KANTOR FIT UJI',code:'FIT-UJI',confirmed:true,unitsConfirmed:true,validFrom:'2026-01-01',validUntil:'2026-12-31',officials:[{role:'maker',name:'PEMBUAT FIT UI',title:'TL Teknik',validFrom:'2026-01-01',validUntil:'2026-12-31'}]}})).status()).toBe(200);
@@ -16,7 +16,7 @@ test('matching template shows only needed letter data and relevant assets, with 
   const draftResponse=await page.request.post('/api/template-drafts',{headers,data:{kind:'pt',title:'FORMAT SESUAI DATA UI '+token,layout}});expect(draftResponse.status()).toBe(200);const draft=await draftResponse.json();
   expect((await page.request.get(`/api/template-drafts/${draft.id}/preview`)).status()).toBe(200);
   const activated=await page.request.post('/api/templates/pt/activate',{headers,data:{draftId:draft.id,proofHash:draft.hash,baseVersion:draft.baseVersion,confirmed:true}});expect(activated.status()).toBe(200);
-  await page.reload();await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible({timeout:15_000});await page.getByRole('button',{name:'Buat dokumen',exact:true}).click();await page.getByLabel('Dokumen yang akan dibuat').selectOption('pt');
+  await page.reload();await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible({timeout:15_000});await page.getByRole('button',{name:'Buat dokumen',exact:true}).click();await page.getByLabel('Dokumen yang akan dibuat').selectOption('pt');
   const b=XLSX.utils.book_new();XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet([['NO WO','ULP','TANGGAL BA PT','NOMOR BA PT','NAMA PEMBUAT','JABATAN PEMBUAT','JTR','JTM','TRAFO 100'],[`FIT-UI-${token}-A`,'CIREBON KOTA','2026-11-17',`FIT-${token}-A`,'PEMBUAT FIT UI','TL Teknik',.125,0,0],[`FIT-UI-${token}-B`,'CIREBON KOTA','2026-11-17',`FIT-${token}-B`,'PEMBUAT FIT UI','TL Teknik',0,.2,1]]),'WO');
   try {
     await page.locator('input[type=file]').setInputFiles({name:filename,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:XLSX.write(b,{type:'buffer',bookType:'xlsx'})});await page.getByRole('button',{name:'Konfirmasi & impor',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);

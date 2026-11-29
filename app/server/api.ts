@@ -351,8 +351,12 @@ app.post('/api/records/:id/return',requireRole('reviewer'),wrap((req,res)=> {
 }));
 app.get('/api/records/:id/preview',wrap(async(req,res)=> {
   const work=accessibleWork(req,String(req.params.id));const kind=z.enum(['pt','stop']).parse(req.query.kind??'pt');
+  const mode=modeSchema.parse(req.query.mode??'paket');
+  const revision=z.coerce.number().int().nonnegative().optional().parse(req.query.revision);
+  if(revision!==undefined&&revision!==work.revision)throw fail(409,'Data berubah. Muat ulang sebelum memeriksa surat.');
+  if(!kinds(mode).includes(kind))throw fail(400,'Jenis surat tidak sesuai dengan pilihan proses.');
   const p=profileFor(work)||{id:'unknown',ulp:String(work.raw.ulp),company:'PT. PLN (PERSERO)',division:'[unit belum diisi]',up3:'[UP3 belum diisi]',office:'',city:'',code:'',organizationKey:'',version:0,confirmed:false,unitsConfirmed:false};
-  const bytes=await renderPDF({...snapshot(work,'paket'),profile:p} as DocumentSnapshot,kind,false);
+  const bytes=await renderPDF({...snapshot(work,mode),profile:p} as DocumentSnapshot,kind,false);
   res.type('pdf').set('Cache-Control','no-store').send(bytes);
 }));
 app.get('/api/reports/validation',wrap((req,res)=> {

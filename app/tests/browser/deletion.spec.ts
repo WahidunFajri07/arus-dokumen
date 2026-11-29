@@ -9,7 +9,7 @@ test('hapus impor: cancel, individual, selected records and complete batch',asyn
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
   await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   await page.locator('input[type=file]').setInputFiles({name:`e2e-hapus-dummy-${Date.now()}.xlsx`,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workSampleWorkbook()});
   await expect(page.getByRole('dialog',{name:'Periksa sumber data'})).toBeVisible();
   await page.getByRole('button',{name:'Konfirmasi & impor'}).click();
@@ -60,7 +60,7 @@ test('Admin hapus seluruh impor dengan alasan dan konfirmasi tertulis',async({pa
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');
   await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   const email=`admin-hapus-${Date.now()}@arus.test`,ulp='ULP UJI HAPUS MASSAL';
   const created=await page.request.post('/api/admin/users',{headers:{'X-Requested-With':'arus'},data:{name:'Admin Impor Uji',email,password:'ui-test-password-long',roles:['admin','operator'],units:[ulp]}});
   expect(created.ok()).toBe(true);
@@ -68,7 +68,7 @@ test('Admin hapus seluruh impor dengan alasan dan konfirmasi tertulis',async({pa
   await page.getByLabel('Email',{exact:true}).fill(email);
   await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   const workbook=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet([['NO','ULP','NO WO','VENDOR'],[1,ulp,'HAPUS-UJI','VENDOR UJI']]),'DATA UJI');
   for(const name of ['batch-pertama.xlsx','batch-kedua.xlsx']){

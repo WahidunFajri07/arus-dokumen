@@ -18,7 +18,7 @@ test('adaptive upload, saved reordered mapping, grouped setup and reviewed share
   if(setup)await page.getByLabel('Nama lengkap',{exact:true}).fill('PENGGUNA UJI UI');
   await page.getByLabel('Email',{exact:true}).fill('ui@arus.test');await page.getByLabel('Kata sandi',{exact:true}).fill('ui-test-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   await cleanBatches(page);
   const initial=await (await page.request.get('/api/workspace')).json(),profile=initial.profiles.find((p:any)=>p.ulp==='CIREBON KOTA');
   const {id,version,...profileData}=profile;

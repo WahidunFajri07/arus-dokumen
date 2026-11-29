@@ -12,7 +12,7 @@ try {
   await page.getByLabel('Email',{exact:true}).fill('build@arus.test');
   await page.getByLabel('Kata sandi',{exact:true}).fill('build-smoke-password-long');
   await page.getByRole('button',{name:setup?'Buat workspace':'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   const workspaceResponse=await page.request.get('/api/workspace');
   expect(workspaceResponse.status()).toBe(200);
   const workspace=await workspaceResponse.json();

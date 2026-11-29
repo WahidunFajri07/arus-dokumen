@@ -16,7 +16,7 @@ test('login opens navigation while workspace data loads and offers retry on fail
   }finally{finishRequest();}
   await expect(page.getByRole('alert')).toContainText('Workspace belum tersedia.');
   await page.getByRole('button',{name:'Coba lagi',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
 });
 
 test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and mobile',async({page})=> {
@@ -60,7 +60,7 @@ test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and
   await page.getByRole('button',{name:'Master profil ULP',exact:true}).click();
   await expect(page.locator('.profile-master-panel tbody tr')).toHaveCount(5);
   await page.locator('.profile-master-panel').getByRole('button',{name:'Kelola',exact:true}).first().click();
-  await expect(page.getByRole('heading',{name:'Penugasan pejabat'})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:/Profil ULP/}).getByLabel('Nama kantor / tempat BA',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Riwayat dokumen',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Proses penerbitan',exact:true})).toBeVisible();
@@ -70,25 +70,46 @@ test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and
   await page.getByRole('button',{name:'Ikhtisar',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
   await page.reload();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
-  await expect.poll(()=>page.locator('.sidebar').evaluate(el=>Math.round(el.getBoundingClientRect().right))).toBeLessThanOrEqual(0);
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
+  await expect(page.locator('.sidebar')).toBeHidden();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:'../docs/screenshots/04-ikhtisar-mobile.png',fullPage:true});
-  const menu=page.getByRole('button',{name:'Buka navigasi'});
-  await page.keyboard.press('Tab');
-  await expect(menu).toBeFocused();
+  const navigation=page.getByRole('navigation',{name:'Navigasi utama'});
+  const menu=navigation.getByRole('button',{name:'Lainnya',exact:true});
+  await expect(navigation.getByRole('button',{name:'Ikhtisar',exact:true})).toHaveAttribute('aria-current','page');
+  await menu.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button',{name:'Ikhtisar',exact:true})).toBeFocused();
+  const more=page.getByRole('dialog',{name:'Lainnya'});
+  const close=more.getByRole('button',{name:'Tutup dialog'});
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(more.getByRole('button',{name:'Pengaturan',exact:true})).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(more).toBeHidden();
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute('aria-expanded','false');
-  await menu.click();
-  await page.getByRole('button',{name:'Unggah & generate',exact:false}).click();
+  await navigation.getByRole('button',{name:'Buat BA',exact:true}).click();
   await page.locator('.workflow-batches button').filter({hasText:legacyBatchName}).click();
   await page.getByLabel('Cari pekerjaan').fill('260037');
   await expect(page.locator('table.work-table tbody tr')).toHaveCount(2);
+  await expect(page.locator('.work-mobile-status').first()).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.getByRole('checkbox',{name:'Pilih WO 260037 baris 38',exact:true}).check();
+  await page.getByRole('button',{name:'Lanjut: periksa surat',exact:true}).click();
+  const stepper=page.getByRole('navigation',{name:'Langkah pembuatan dokumen'});
+  await expect(stepper.getByRole('button',{name:/Periksa surat/})).toHaveAttribute('aria-current','step');
+  await page.getByRole('button',{name:'BA STOP',exact:true}).click();
+  await navigation.getByRole('button',{name:'Riwayat',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/Riwayat dokumen/})).toBeVisible();
+  await page.goBack();
+  await expect(navigation.getByRole('button',{name:'Buat BA',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(stepper.getByRole('button',{name:/Periksa surat/})).toHaveAttribute('aria-current','step');
+  await expect(page.getByLabel('Pekerjaan yang diperiksa')).toHaveValue(/.+/);
+  await expect(page.getByRole('button',{name:'BA STOP',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.goForward();
+  await expect(navigation.getByRole('button',{name:'Riwayat',exact:true})).toHaveAttribute('aria-current','page');
+  await page.reload();
+  await expect(navigation.getByRole('button',{name:'Riwayat',exact:true})).toHaveAttribute('aria-current','page');
   expect(errors).toEqual([]);
 });
 
@@ -97,7 +118,7 @@ test('correction guidance shows the Excel cell and a duplicate outside the selec
   await openLegacyBatch(page);
   const table=page.locator('.work-table');
   await expect(table.locator('thead th').nth(1)).toHaveText('No. data');
-  await expect(table.locator('thead th').nth(2)).toHaveText('NO. WO');
+  await expect(table.getByRole('columnheader',{name:'NO. WO',exact:true})).toBeVisible();
   await expect(table.getByRole('row').filter({has:page.getByRole('checkbox',{name:'Pilih WO 260001 baris 6',exact:true})}).locator('td').nth(1)).toHaveText('1');
   await page.getByLabel('Cari pekerjaan').fill('260037');
   await expect(table.locator('tbody td.work-data-number')).toHaveText(['33','34']);
@@ -110,7 +131,8 @@ test('correction guidance shows the Excel cell and a duplicate outside the selec
   await expect(corrections.locator('.correction-comparisons')).toContainText('K39');
   await expect(corrections.locator('.correction-instruction')).toContainText('BA terpisah');
   await page.setViewportSize({width:390,height:844});
-  await expect(table.getByRole('cell',{name:'33',exact:true})).toBeVisible();
+  await expect(table.getByText('No. data 33',{exact:true})).toBeVisible();
+  await expect(table.getByText('No. data 34',{exact:true})).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await corrections.getByRole('button',{name:/Buka validasi/}).click();
   const editor=page.getByRole('dialog');
@@ -221,6 +243,6 @@ test('sign-in password can be shown and hidden without submitting the form',asyn
   expect(loginRequests).toBe(0);
   await page.getByRole('button',{name:'Tampilkan kata sandi',exact:true}).click();
   await page.getByRole('button',{name:'Masuk workspace',exact:true}).click();
-  await expect(page.getByRole('heading',{name:/Semua berawal/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
   expect(loginRequests).toBe(1);
 });
