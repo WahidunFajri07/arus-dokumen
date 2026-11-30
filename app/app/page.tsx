@@ -13,6 +13,7 @@ import type {User,WorkView,Mode} from '../shared/domain';
 import {workStatus} from '../shared/domain';
 import {ImportDialog} from '../components/arus/import-dialog';
 import {SharedDataDialog} from '../components/arus/shared-data-dialog';
+import {keepMobileNavigationAtBottom} from '../components/arus/mobile-keyboard';
 const DocumentWorkflow=lazy(()=>import('../components/arus/workflow').then(module=>({default:module.DocumentWorkflow})));
 const Masters=lazy(()=>import('../components/arus/masters').then(module=>({default:module.Masters})));
 const Settings=lazy(()=>import('../components/arus/masters').then(module=>({default:module.Settings})));
@@ -127,7 +128,7 @@ export default function Home() {
   const openJob=async(jobId:string)=>{try{setSelectedJob(await api('/jobs/'+jobId));}catch(e){notify((e as Error).message,true);}};
   if(boot)return <div className="boot-screen" role="status"><Brand/><LoaderCircle className="spin" size={24}/><span>Memeriksa sesi…</span></div>;
   if(!user)return <Auth needsSetup={needsSetup} onLogin={u=>{setData(emptyWorkspace);setWorkspaceReady(false);setWorkspaceError('');setNeedsSetup(false);setUser(u);}} notify={notify} toast={toast}/>;
-  return <div className="app-shell">
+  return <div className="app-shell" ref={keepMobileNavigationAtBottom}>
     <input ref={fileInput} type="file" accept=".xlsx,.xls" hidden onChange={e=>uploadFile(e.target.files?.[0])}/>
     <aside className="sidebar">
       <div className="sidebar-brand"><Brand/></div>

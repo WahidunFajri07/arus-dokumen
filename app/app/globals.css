@@ -160,6 +160,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
     position: fixed;
     z-index: 35;
     inset: auto 0 0;
+    transform: translateY(var(--mobile-nav-offset, 0px));
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     min-height: var(--compact-nav-height);
@@ -168,6 +169,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
     background: #f4f8f3;
     box-shadow: 0 -3px 14px #163b2910;
   }
+  .app-shell[data-keyboard-open] .bottom-navigation { visibility: hidden; }
   .bottom-navigation>button {
     display: grid;
     justify-items: center;
@@ -215,13 +217,4 @@ body:has(.modal-backdrop) { overflow: hidden; }
 
 @media (min-width: 801px) {
   body:has(.navigation-sheet):not(:has(.modal-backdrop:not(.navigation-sheet))) { overflow: visible; }
-}
-
-@media (max-width: 800px) and (hover: none) {
-  .app-shell:has(:is(input:not([type]), input[type=text], input[type=search], input[type=number], input[type=email], input[type=password], textarea):focus) {
-    padding-bottom: 0;
-  }
-  .app-shell:has(:is(input:not([type]), input[type=text], input[type=search], input[type=number], input[type=email], input[type=password], textarea):focus) .bottom-navigation {
-    visibility: hidden;
-  }
 }

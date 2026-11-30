@@ -2,6 +2,40 @@ import {test,expect} from '@playwright/test';
 import {legacyWorkWorkbook} from '../fixtures/workbooks.ts';
 import {legacyBatchName,openLegacyBatch,signInTestAdmin} from './workspace-fixture.ts';
 
+test('mobile navigation stays at the bottom when the on-screen keyboard opens',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await signInTestAdmin(page);
+  const navigation=page.locator('.bottom-navigation');
+  await navigation.getByRole('button',{name:'Lainnya',exact:true}).click();
+  await page.getByRole('dialog',{name:'Lainnya',exact:true}).getByRole('button',{name:'Pengaturan',exact:true}).click();
+  const field=page.getByLabel('Masa simpan file (hari)',{exact:true});
+  await field.focus();
+  await expect(navigation).toBeVisible();
+
+  // Some browsers shrink the layout viewport as the keyboard animates.
+  await page.setViewportSize({width:390,height:810});
+  await expect.poll(()=>navigation.evaluate(element=>Math.round(element.getBoundingClientRect().bottom))).toBe(844);
+  await page.setViewportSize({width:390,height:520});
+  await expect(navigation).toBeHidden();
+  await page.setViewportSize({width:390,height:844});
+  await expect(navigation).toBeVisible();
+  await expect(field).toBeFocused();
+
+  // Safari can shrink only the visual viewport.
+  await page.evaluate(()=>{
+    const viewport=window.visualViewport!;
+    Object.defineProperty(viewport,'height',{configurable:true,value:520});
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  await expect(navigation).toBeHidden();
+  await page.evaluate(()=>{
+    const viewport=window.visualViewport!;
+    Reflect.deleteProperty(viewport,'height');
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  await expect(navigation).toBeVisible();
+});
+
 test('login opens navigation while workspace data loads and offers retry on failure',async({page})=>{
   let finishRequest!:()=>void;
   const pending=new Promise<void>(resolve=>{finishRequest=resolve;});
