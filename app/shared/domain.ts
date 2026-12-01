@@ -177,5 +177,5 @@ export function csvCell(value: unknown): string {
 }
 export function romanMonth(date: string): string { return ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'][Number(date.slice(5,7))-1] ?? ''; }
 export function dateLabel(date: string): string {
-  return validDate(date) ? new Intl.DateTimeFormat('id-ID',{ weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta' }).format(new Date(date+'T12:00:00Z')) : 'Tanggal belum diisi';
+  return validDate(date) ? new Intl.DateTimeFormat('id-ID',{ day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta' }).format(new Date(date+'T12:00:00Z')) : 'Tanggal belum diisi';
 }

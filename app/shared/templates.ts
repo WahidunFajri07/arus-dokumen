@@ -16,6 +16,8 @@ export const MERGE_FIELDS=[
  ['perusahaan','Badan usaha'],['unit_induk','Distribusi / unit induk'],['up3','UP3'],['ulp','ULP'],['kantor','Kantor / tempat BA'],['kota','Kota'],
  ['nama_pembuat','Nama pembuat'],['jabatan_pembuat','Jabatan pembuat'],['jabatan_pengoperasian','Jabatan pengoperasian'],
  ['nama_pihak_pertama','Nama pihak pertama'],['jabatan_pihak_pertama','Jabatan pihak pertama'],['nama_pihak_kedua','Nama pihak kedua'],['jabatan_pihak_kedua','Jabatan pihak kedua'],
+ ['jabatan_pihak_pertama_kapital', 'Jabatan pihak pertama (huruf kapital)'],
+ ['jabatan_pihak_kedua_kapital', 'Jabatan pihak kedua (huruf kapital)'],
  ['aktiva','Seluruh rincian aktiva'],['referensi_pt','Referensi pemasukan tegangan'],
  ...TEMPLATE_ASSETS.flatMap(([key,label])=>[['volume_'+key,'Volume '+label],['rincian_'+key,'Rincian '+label]] as const),
  ...(['cantol','portal','tembok'] as const).map(key=>['kapasitas_gardu_'+key,'Kapasitas gardu '+key] as const),
@@ -31,5 +33,5 @@ export function templateProblems(layout:LetterLayout,kind:'pt'|'stop') {
  const required=['perusahaan','unit_induk','up3',...(ciri?[]:['kantor']),'nomor_surat',...(original?['tanggal_terbilang','aktiva_lainnya']:[]),...(kind==='pt'?['nama_pembuat','jabatan_pembuat']:['nama_pihak_pertama','jabatan_pihak_pertama','nama_pihak_kedua','jabatan_pihak_kedua'])];
  const hasDate=found.includes('tanggal_ba')||found.includes('tanggal_terbilang');
  const hasAssets=found.some(f=>f==='aktiva'||f==='aktiva_lainnya'||f==='rincian_phbtm'||f.startsWith('volume_')||f.startsWith('rincian_'));
- return [...new Set([...found.filter(f=>!known.has(f)).map(f=>`Isian {{${f}}} tidak dikenal.`),...required.filter(f=>!found.includes(f)).map(f=>`Tambahkan {{${f}}}.`),...(!hasDate?['Tambahkan {{tanggal_ba}} atau {{tanggal_terbilang}}.']:[]),...(!hasAssets?['Tambahkan rincian aktiva yang akan dicetak.']:[]),...(layout.titleCellId&&!printedTitleCell(layout)?.text.trim()?['Isi judul cetak di PDF.']:[]),...(/#REF!|#VALUE!|#FORMULA!/.test(content)?['Perbaiki error Excel pada isi template.']:[]),...(content.replace(/\{\{\s*[^{}]+?\s*\}\}/g,'').match(/\{\{|\}\}/)?['Ada penanda isian yang belum ditutup dengan benar.']:[])])];
+ return [...new Set([...found.filter(f=>!known.has(f)).map(f=>`Isian {{${f}}} tidak dikenal.`),...required.filter(f=>!found.includes(f) && !found.includes(f + '_kapital')).map(f=>`Tambahkan {{${f}}}.`),...(!hasDate?['Tambahkan {{tanggal_ba}} atau {{tanggal_terbilang}}.']:[]),...(!hasAssets?['Tambahkan rincian aktiva yang akan dicetak.']:[]),...(layout.titleCellId&&!printedTitleCell(layout)?.text.trim()?['Isi judul cetak di PDF.']:[]),...(/#REF!|#VALUE!|#FORMULA!/.test(content)?['Perbaiki error Excel pada isi template.']:[]),...(content.replace(/\{\{\s*[^{}]+?\s*\}\}/g,'').match(/\{\{|\}\}/)?['Ada penanda isian yang belum ditutup dengan benar.']:[])])];
 }
