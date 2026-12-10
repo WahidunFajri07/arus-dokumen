@@ -227,21 +227,38 @@ test('bulk selection preserves other pages and filters, and review follows the s
   }
 });
 
-test('account avatar opens the profile and signs out on desktop and mobile',async({page})=>{
+test('account avatar toggles the profile dropdown and signs out on desktop and mobile',async({page})=>{
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});
     await signInTestAdmin(page);
     const avatar=page.getByRole('button',{name:'Profil akun',exact:true});
+    const profile=page.getByRole('group',{name:'Profil akun'});
+    const logout=profile.getByRole('button',{name:'Keluar akun',exact:true});
+    await expect(avatar).toHaveAttribute('aria-expanded','false');
     await avatar.focus();
     await page.keyboard.press('Enter');
-    const profile=page.getByRole('dialog',{name:'Profil akun'});
+    await expect(avatar).toHaveAttribute('aria-expanded','true');
     await expect(profile.getByText('ui@arus.test',{exact:true})).toBeVisible();
     await expect(profile.getByText('Administrator',{exact:true})).toBeVisible();
+    const avatarBounds=(await avatar.boundingBox())!;
+    const profileBounds=(await profile.boundingBox())!;
+    expect(profileBounds.y).toBeGreaterThanOrEqual(avatarBounds.y+avatarBounds.height);
+    expect(profileBounds.x).toBeGreaterThanOrEqual(0);
+    expect(profileBounds.x+profileBounds.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press('Tab');
+    await expect(logout).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(profile).toHaveCount(0);
+    await expect(profile).toBeHidden();
     await expect(avatar).toBeFocused();
     await avatar.click();
-    await profile.getByRole('button',{name:'Keluar akun',exact:true}).click();
+    await expect(profile).toBeVisible();
+    await avatar.click();
+    await expect(profile).toBeHidden();
+    await avatar.click();
+    await page.getByRole('banner').getByText('Ikhtisar',{exact:true}).click();
+    await expect(profile).toBeHidden();
+    await avatar.click();
+    await logout.click();
     await expect(page.getByRole('button',{name:'Masuk workspace',exact:true})).toBeVisible();
     expect((await page.request.get('/api/workspace')).status()).toBe(401);
     expect((await page.context().cookies()).some(cookie=>cookie.name==='arus_session')).toBe(false);

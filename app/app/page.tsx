@@ -30,7 +30,7 @@ export default function Home() {
   const [user,setUser]=useState<User|null>(null),[boot,setBoot]=useState(true),[needsSetup,setNeedsSetup]=useState(false),[data,setData]=useState<Workspace>(emptyWorkspace),[page,setPage]=useState('home'),[mode,setMode]=useState<Mode>('paket'),[busy,setBusy]=useState(false),[toast,setToast]=useState<{text:string;error:boolean}|null>(null),[help,setHelp]=useState(false),[activity,setActivity]=useState(false),[moreOpen,setMoreOpen]=useState(false);
   const [batch,setBatch]=useState(''),[selected,setSelected]=useState<Set<string>>(new Set()),[editing,setEditing]=useState<string|null>(null),[inspection,setInspection]=useState<any>(null),[bulk,setBulk]=useState(false),[selectedJob,setSelectedJob]=useState<any>(null);
   const fileInput=useRef<HTMLInputElement>(null),toastTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
-  const [profileOpen,setProfileOpen]=useState(false),[loggingOut,setLoggingOut]=useState(false);
+  const [loggingOut,setLoggingOut]=useState(false);
   const [numberPlan,setNumberPlan]=useState(false);
   const [workspaceReady,setWorkspaceReady]=useState(false),[workspaceError,setWorkspaceError]=useState('');
   const [deleteTarget,setDeleteTarget]=useState<DeleteTarget|null>(null);
@@ -143,7 +143,17 @@ export default function Home() {
       <div className="sidebar-spacer"/>
       <div className="sidebar-user"><div className="avatar">{user.name.split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()}</div><div><strong>{user.name}</strong><span>{user.roles.includes('admin')?'Administrator':user.roles.includes('reviewer')?'Pemeriksa':'Operator'}</span></div><button className="icon-button" aria-label="Keluar akun" title="Keluar" disabled={loggingOut} onClick={logout}><LogOut size={16}/></button></div>
     </aside>
-    <div className="main-shell"><header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={13}/><strong>{PAGE_NAMES[page]}</strong></div><div className="topbar-actions"><span className="today">{new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date())}</span><span className="topbar-divider"/><button className="icon-button" aria-label="Panduan penggunaan" onClick={()=>setHelp(true)}><HelpCircle size={18}/></button><button className="icon-button notification-button" aria-label="Lihat aktivitas" onClick={()=>setActivity(true)}><Bell size={18}/>{running&&<i/>}</button><button type="button" className="avatar profile-button" aria-label="Profil akun" aria-haspopup="dialog" title="Profil akun" onClick={()=>setProfileOpen(true)}>{user.name[0].toUpperCase()}</button></div></header>
+    <div className="main-shell">
+    <header className="topbar">
+      <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13}/><strong>{PAGE_NAMES[page]}</strong></div>
+      <div className="topbar-actions">
+        <span className="today">{new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date())}</span>
+        <span className="topbar-divider"/>
+        <button className="icon-button" aria-label="Panduan penggunaan" onClick={()=>setHelp(true)}><HelpCircle size={18}/></button>
+        <button className="icon-button notification-button" aria-label="Lihat aktivitas" onClick={()=>setActivity(true)}><Bell size={18}/>{running&&<i/>}</button>
+        <ProfileDropdown user={user} loggingOut={loggingOut} onLogout={logout}/>
+      </div>
+    </header>
     <main className={'main-content '+(page==='generate'?'generate-content':'')}>
     {workspaceReady?<Suspense fallback={<WorkspaceLoading/>}>
     {page==='home'&&<>
@@ -187,15 +197,44 @@ export default function Home() {
     {selectedJob&&<Modal title={`Proses #${selectedJob.id.slice(0,8)}`} description={`${timeLabel(selectedJob.created)} · ${selectedJob.completed}/${selectedJob.total} PDF`} wide onClose={()=>setSelectedJob(null)} footer={<><StatusBadge status={selectedJob.status}/><div className="button-group">{selectedJob.canRetry&&hasRole(user,'reviewer')&&<Button variant="secondary" onClick={async()=>{const result=await act(()=>post(`/jobs/${selectedJob.id}/retry`),'Proses gagal diulang dengan nomor yang sama.');if(result)setSelectedJob(null);}}><RefreshCw size={14}/> Ulangi yang gagal</Button>}{selectedJob.items.some((item:any)=>item.status==='succeeded')&&!['running','queued'].includes(selectedJob.status)&&<ZipDownload key={selectedJob.id} jobId={selectedJob.id} label={selectedJob.status==='succeeded'?'Unduh ZIP lengkap':'Unduh hasil berhasil'}/>}</div></>}><div className="job-items">{selectedJob.items.map((item:any)=>{const w=item.snapshot.work;return <article key={w.id}><div><strong>{w.raw.wo} · {w.raw.customer}</strong><small>{w.sourceSheet} · baris {w.sourceRow}</small></div><Badge tone={item.status==='succeeded'?'green':item.status==='failed'?'red':'neutral'}>{item.status==='succeeded'?'Lengkap':item.status==='failed'?'Gagal':'Menunggu'}</Badge>{item.error&&<p className="error-text">{item.error}</p>}<div className="artifact-links">{selectedJob.artifacts.filter((a:any)=>a.record_id===w.id).map((a:any)=><a key={a.id} href={`/api/files/${a.id}`}>{a.format==='xlsx'?<FileSpreadsheet size={13}/>:<FileText size={13}/>} {a.format==='xlsx'?'Unduh Excel':a.kind==='pt'?'PDF Pemasukan Tegangan':'PDF BA STOP'} <Download size={12}/></a>)}</div></article>;})}</div></Modal>}
     {deleteTarget&&<DeleteImportDialog target={deleteTarget} onClose={()=>setDeleteTarget(null)} notify={notify} onDeleted={async result=>{const removed=new Set(result.deletedIds);setSelected(old=>new Set([...old].filter(id=>!removed.has(id))));setEditing(old=>old&&removed.has(old)?null:old);if(deleteTarget.type==='all')startNewProcess();else if(result.deletedBatchIds.includes(batch))setBatch('');setDeleteTarget(null);setData(old=>({...old,records:old.records.filter(r=>!removed.has(r.id)),batches:old.batches.filter(b=>!result.deletedBatchIds.includes(b.id))}));try{await refresh();}catch(e){notify((e as Error).message,true);}}}/>}
     {numberPlan&&<NumberPlan works={selectedWorks} mode={mode} onClose={()=>setNumberPlan(false)} onSaved={refresh} notify={notify}/>}
-    {profileOpen&&<Modal title="Profil akun" onClose={()=>setProfileOpen(false)} footer={<div className="button-group"><Button onClick={logout} loading={loggingOut}><LogOut size={16}/> Keluar akun</Button></div>}>
+    {help&&<Modal title="Alur kerja yang terjaga" description="Dari file Excel hingga surat siap ditandatangani." onClose={()=>setHelp(false)}><div className="guide-steps">{[['01','Unggah data pekerjaan','Pilih XLS/XLSX, periksa sheet serta pemetaan kolom. Header dan total tidak ikut menjadi pekerjaan.'],['02','Lengkapi & verifikasi','Isi data surat dan rincian aktiva. Periksa status khusus, WO berulang, dan volume nol.'],['03','Periksa kedua surat','Lihat PDF draf, ajukan, lalu minta Pemeriksa menyetujui isinya. Perubahan data membatalkan persetujuan.'],['04','Terbitkan & unduh','Terbitkan pekerjaan yang sudah disetujui. Unduh PDF dan formulir Excel dari Riwayat, atau ambil semuanya dalam satu ZIP.']].map(([n,t,p])=><div key={n}><span>{n}</span><div><h3>{t}</h3><p>{p}</p></div></div>)}</div><div className="callout"><ShieldCheck size={18}/><p>Admin menyiapkan profil ULP dan mengesahkan kedua template melalui Template & Master sebelum penerbitan final.</p></div></Modal>}
+    {activity&&<Modal title="Aktivitas workspace" description="Ringkasan proses dan unggahan terbaru." onClose={()=>setActivity(false)}>{!data.jobs.length&&!data.batches.length?<Empty title="Belum ada aktivitas" description="Unggahan dan proses penerbitan Anda akan muncul di sini."/>:<div className="activity-list">{data.jobs.slice(0,5).map(j=><button key={j.id} onClick={()=>{setActivity(false);navigate('history');openJob(j.id);}}><FileText size={20}/><div><strong>Penerbitan {j.items.length} pekerjaan</strong><small>{timeLabel(j.created)}</small></div><StatusBadge status={j.status}/></button>)}{data.batches.slice(0,5).map(b=><button key={b.id} onClick={()=>{openBatch(b.id);setActivity(false);}}><FileSpreadsheet size={20}/><div><strong>{b.name}</strong><small>{timeLabel(b.created)}</small></div><Badge tone="green">Diimpor</Badge></button>)}</div>}</Modal>}
+  </div>;
+}
+function ProfileDropdown({user,loggingOut,onLogout}:{user:User;loggingOut:boolean;onLogout:()=>void}) {
+  const [open,setOpen]=useState(false);
+  const wrapper=useRef<HTMLDivElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  const initial=user.name.slice(0,1).toUpperCase();
+
+  useEffect(()=>{
+    if(!open)return;
+    const dismissOutside=(event:PointerEvent)=>{
+      if(event.target instanceof Node&&!wrapper.current?.contains(event.target))setOpen(false);
+    };
+    document.addEventListener('pointerdown',dismissOutside);
+    return()=>document.removeEventListener('pointerdown',dismissOutside);
+  },[open]);
+
+  return <div className="profile-control" ref={wrapper}
+    onBlur={event=>{
+      if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))setOpen(false);
+    }}
+    onKeyDown={event=>{
+      if(!open||event.key!=='Escape')return;
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    }}>
+    <button type="button" className="avatar profile-button" ref={trigger} aria-label="Profil akun" title="Profil akun" aria-expanded={open} aria-controls="account-profile" onClick={()=>setOpen(value=>!value)}>{initial}</button>
+    <div className="profile-dropdown" id="account-profile" role="group" aria-label="Profil akun" hidden={!open}>
       <div className="account-card profile-card">
-        <div className="avatar" aria-hidden="true">{user.name[0].toUpperCase()}</div>
+        <div className="avatar" aria-hidden="true">{initial}</div>
         <div><strong>{user.name}</strong><p>{user.email}</p></div>
       </div>
       <div className="role-list">{user.roles.map(role=><Badge key={role} tone="green">{ROLE_NAMES[role]}</Badge>)}</div>
-    </Modal>}
-    {help&&<Modal title="Alur kerja yang terjaga" description="Dari file Excel hingga surat siap ditandatangani." onClose={()=>setHelp(false)}><div className="guide-steps">{[['01','Unggah data pekerjaan','Pilih XLS/XLSX, periksa sheet serta pemetaan kolom. Header dan total tidak ikut menjadi pekerjaan.'],['02','Lengkapi & verifikasi','Isi data surat dan rincian aktiva. Periksa status khusus, WO berulang, dan volume nol.'],['03','Periksa kedua surat','Lihat PDF draf, ajukan, lalu minta Pemeriksa menyetujui isinya. Perubahan data membatalkan persetujuan.'],['04','Terbitkan & unduh','Terbitkan pekerjaan yang sudah disetujui. Unduh PDF dan formulir Excel dari Riwayat, atau ambil semuanya dalam satu ZIP.']].map(([n,t,p])=><div key={n}><span>{n}</span><div><h3>{t}</h3><p>{p}</p></div></div>)}</div><div className="callout"><ShieldCheck size={18}/><p>Admin menyiapkan profil ULP dan mengesahkan kedua template melalui Template & Master sebelum penerbitan final.</p></div></Modal>}
-    {activity&&<Modal title="Aktivitas workspace" description="Ringkasan proses dan unggahan terbaru." onClose={()=>setActivity(false)}>{!data.jobs.length&&!data.batches.length?<Empty title="Belum ada aktivitas" description="Unggahan dan proses penerbitan Anda akan muncul di sini."/>:<div className="activity-list">{data.jobs.slice(0,5).map(j=><button key={j.id} onClick={()=>{setActivity(false);navigate('history');openJob(j.id);}}><FileText size={20}/><div><strong>Penerbitan {j.items.length} pekerjaan</strong><small>{timeLabel(j.created)}</small></div><StatusBadge status={j.status}/></button>)}{data.batches.slice(0,5).map(b=><button key={b.id} onClick={()=>{openBatch(b.id);setActivity(false);}}><FileSpreadsheet size={20}/><div><strong>{b.name}</strong><small>{timeLabel(b.created)}</small></div><Badge tone="green">Diimpor</Badge></button>)}</div>}</Modal>}
+      <Button type="button" onClick={onLogout} loading={loggingOut}><LogOut size={16} aria-hidden="true"/> Keluar akun</Button>
+    </div>
   </div>;
 }
 function WorkspaceLoading(){

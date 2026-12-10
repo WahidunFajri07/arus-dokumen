@@ -211,6 +211,22 @@ body:has(.modal-backdrop) { overflow: hidden; }
   .app-shell .toast { bottom: calc(var(--compact-nav-height) + 10px); }
 }
 
+.profile-control { position: relative; }
+.profile-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(280px, calc(100vw - 28px));
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px #152d1926;
+}
+.profile-dropdown .profile-card > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+.profile-dropdown > .button { width: 100%; min-height: 44px; margin-top: 14px; }
+
 @media (max-width: 600px) {
   .page-title { flex-direction: column; align-items: flex-start; }
 }
