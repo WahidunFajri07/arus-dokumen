@@ -50,7 +50,7 @@ test('login opens navigation while workspace data loads and offers retry on fail
     await expect(page.getByRole('button',{name:'Ikhtisar',exact:true})).toBeVisible();
     await expect(page.getByText('Memuat data ruang kerja…',{exact:true})).toBeVisible();
   }finally{finishRequest();}
-  await expect(page.getByRole('alert')).toContainText('Workspace belum tersedia.');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Workspace belum tersedia.');
   await page.getByRole('button',{name:'Coba lagi',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Ikhtisar',exact:true})).toBeVisible();
 });
@@ -102,7 +102,7 @@ test('workspace: login, Excel, PDF preview, validation, mapping, navigation, and
   await expect(page.getByRole('heading',{name:'Proses penerbitan',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Pengaturan',exact:true}).click();
   await page.getByRole('button',{name:'Pengguna & akses',exact:true}).click();
-  await expect(page.getByText('ui@arus.test',{exact:true})).toBeVisible();
+  await expect(page.getByRole('cell',{name:'ui@arus.test',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Ikhtisar',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
   await page.reload();

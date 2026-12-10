@@ -33,7 +33,7 @@ export function installCatalogueRoutes(app:Express,hooks:Hooks){
  }));
  app.post('/api/records/templates',wrap((req,res)=>{
   if(!allowed(req.user,'operator'))throw fail(403,'Pemilihan template memerlukan peran Operator.');
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),mode:z.enum(['paket','pt','stop']),selection:z.object({pt:z.string().min(1).max(100).optional(),stop:z.string().min(1).max(100).optional()}).strict(),revisions:z.record(z.number().int())}).strict().parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),mode:z.enum(['paket','pt','stop']),selection:z.object({pt:z.string().min(1).max(100).optional(),stop:z.string().min(1).max(100).optional()}).strict(),revisions:z.record(z.string(),z.number().int())}).strict().parse(req.body);
   const count=transaction(()=>{
    const selectedKinds=kinds(input.mode),defaults=templates();
    const works=[...new Set(input.ids)].map(id=>hooks.work(req,id));

@@ -76,7 +76,7 @@ function workbook() {
 }
 
 async function pdfLayout(data:ArrayBuffer|Uint8Array,readLines=false) {
-  const pdf=await getDocument({data:new Uint8Array(data),useSystemFonts:true}).promise;
+  const pdfTask=getDocument({data:new Uint8Array(data),useSystemFonts:true}),pdf=await pdfTask.promise;
   try {
     assert.equal(pdf.numPages,1);
     const page=await pdf.getPage(1);
@@ -96,7 +96,7 @@ async function pdfLayout(data:ArrayBuffer|Uint8Array,readLines=false) {
       });
     }
     return {items,lines};
-  } finally {await pdf.destroy();}
+  } finally {await pdfTask.destroy();}
 }
 
 async function pdfItems(data:ArrayBuffer|Uint8Array) {
@@ -106,7 +106,7 @@ async function pdfItems(data:ArrayBuffer|Uint8Array) {
 test('BA STOP emphasizes both party labels inline in PDF and Excel',async()=>{
   const template=getTemplateById(CIRI_TEMPLATE_IDS.stop)!;
   const sample=sampleSnapshot(template);
-  const pdf=await getDocument({data:new Uint8Array(await renderPDF(sample,'stop',true)),useSystemFonts:true}).promise;
+  const pdfTask=getDocument({data:new Uint8Array(await renderPDF(sample,'stop',true)),useSystemFonts:true,fontExtraProperties:true}),pdf=await pdfTask.promise;
   try {
     const page=await pdf.getPage(1);
     await page.getOperatorList();
@@ -118,7 +118,7 @@ test('BA STOP emphasizes both party labels inline in PDF and Excel',async()=>{
     assert.deepEqual(parties.map(item=>item.str.trim()),['PIHAK PERTAMA','PIHAK KEDUA','PIHAK KEDUA','PIHAK PERTAMA']);
     for(const item of parties)assert.match(page.commonObjs.get(item.fontName).name,/BoldItalic|BoldOblique/);
     for(const item of clause.slice(0,7))assert.equal(item.transform[5],clause[0].transform[5]);
-  } finally {await pdf.destroy();}
+  } finally {await pdfTask.destroy();}
   const sheet=XLSX.read(await renderExcel(sample,'stop')).Sheets['BA STOP'];
   const clause=Object.values(sheet).filter(cell=>typeof cell.v==='string'&&/^\s*(?:1\. PIHAK PERTAMA|PIHAK PERTAMA atas aktiva)/.test(cell.v));
   assert.equal(clause.length,2);

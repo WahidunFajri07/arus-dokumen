@@ -21,17 +21,17 @@ test('two new ASLI built-ins preserve source blocks, render complete one-page fo
  for(const t of originals){
   assert.equal(t.active,false);assert.equal(t.layout!.sourceHash,originalHash);assert.equal(t.layout!.sheet,'BASTOP CAB');assert.equal(t.layout!.range,t.kind==='pt'?'A1:L43':'A57:M106');assert.deepEqual(templateProblems(t.layout!,t.kind),[]);assert.match(templateOptionLabel(t),/^ASLI/);
   const raw=t.layout!.rows.flatMap(r=>r.cells.map(c=>c.text)).join(' ');assert.doesNotMatch(raw,/Bagusnawan|Zaenal|SUKABUMI|CIBADAK|#REF!|2025/);
-  const snapshot=sampleSnapshot(t),pdf=await getDocument({data:new Uint8Array(await renderPDF(snapshot,t.kind,true)),useSystemFonts:true}).promise;assert.equal(pdf.numPages,1);
+  const snapshot=sampleSnapshot(t),pdfTask=getDocument({data:new Uint8Array(await renderPDF(snapshot,t.kind,true)),useSystemFonts:true}),pdf=await pdfTask.promise;assert.equal(pdf.numPages,1);
   const content=await(await pdf.getPage(1)).getTextContent(),text=content.items.map((i:any)=>i.str).join(' ');
   for(const literal of ['Kami yang bertanda tangan dibawah ini','PT PELAKSANA DUMMY','Gardu Cantol','Gardu tembok','0,125',t.kind==='pt'?snapshot.work.supplement.numberPT:snapshot.work.supplement.numberSTOP])assert(text.includes(literal),literal);
   assert.doesNotMatch(text,/\{\{|#REF!|belum diisi|belum diverifikasi|DUMMY-WO-001|template v\d+/);
   if(t.kind==='pt'){assert.match(text,/P H B T M/);assert.match(text,/LBS - BH \/ TP - BH/);assert.match(text,/BOX APP 3 FASA/);const signature=content.items.find((i:any)=>i.str.includes('PEMBUAT DUMMY')) as any;assert(signature.transform[4]>350);}
   else {assert.match(text,/pemamfaatannya secara rutin aktiva tersebut/);assert.match(text,/rangkap 4 \(empat\)/);const labels=content.items.filter((i:any)=>/^Yang (Menyerahkan|Menerima)$/.test(i.str)) as any[];assert.equal(labels.length,2);assert(labels[1].transform[4]-labels[0].transform[4]>180);}
-  await pdf.destroy();
+  await pdfTask.destroy();
   const changed=structuredClone(t);changed.layout!.rows[4].cells[0].text+=' DISESUAIKAN';assert.equal(templateSourceMark(changed),undefined);
  }
  const pt=originals.find(t=>t.kind==='pt')!,snapshot=sampleSnapshot(pt),extra=snapshot.work.assets.find(a=>a.type==='SKTM')!;extra.state='present';extra.quantity=.25;
- const extended=await getDocument({data:new Uint8Array(await renderPDF(snapshot,'pt',true)),useSystemFonts:true}).promise;const extendedText=(await(await extended.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');assert.match(extendedText,/SKTM : 0,250 KMS/);await extended.destroy();
+ const extendedTask=getDocument({data:new Uint8Array(await renderPDF(snapshot,'pt',true)),useSystemFonts:true}),extended=await extendedTask.promise;const extendedText=(await(await extended.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');assert.match(extendedText,/SKTM : 0,250 KMS/);await extendedTask.destroy();
  snapshot.work.assets.find(a=>a.type==='SUTM')!.state='unknown';await renderPDF(snapshot,'pt',true); // Unused types do not need individual confirmation.
  snapshot.work.assets.find(a=>a.type==='SUTR')!.state='unknown';await assert.rejects(()=>renderPDF(snapshot,'pt',true),/V-15/);
 });
@@ -39,14 +39,14 @@ test('two new ASLI built-ins preserve source blocks, render complete one-page fo
 test('built-in previews omit the draft watermark and technical footer',async()=>{
  for(const template of templateOptions()){
   const snapshot=sampleSnapshot(template);
-  const pdf=await getDocument({data:new Uint8Array(await renderPDF(snapshot,template.kind)),useSystemFonts:true}).promise;
+  const pdfTask=getDocument({data:new Uint8Array(await renderPDF(snapshot,template.kind)),useSystemFonts:true}),pdf=await pdfTask.promise;
   try {
    assert.equal(pdf.numPages,1);
    const {items}=await(await pdf.getPage(1)).getTextContent();
    const text=items.flatMap(item=>'str' in item?[item.str]:[]).join(' ');
    assert.match(text,/BERITA\s+ACARA/i,template.id);
    assert.doesNotMatch(text,/\bDRAF\b|template v\d+|\bbaris 1\s*\|/,template.id);
-  } finally {await pdf.destroy();}
+  } finally {await pdfTask.destroy();}
  }
 });
 

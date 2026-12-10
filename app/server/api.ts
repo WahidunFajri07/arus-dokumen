@@ -2,7 +2,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import helmet from 'helmet';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { readFileSync, writeFileSync, existsSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -29,6 +29,7 @@ import {allowsNoInstalledAssets,ciriDateAndNumber,usesCiriSource} from '../share
 import {isLetterDate,letterDate,letterSupplement,markManualNames} from '../shared/letter-data.ts';
 import {assetConfirmationProblems,hasAssetEvidence} from '../shared/asset-scope.ts';
 import {workSampleName,workSampleWorkbook} from './work-sample.ts';
+import {verifiedGatewayIp} from './proxy-client.ts';
 
 declare global { namespace Express { interface Request { user: User } } }
 export const app=express();
@@ -86,12 +87,20 @@ app.post('/api/auth/setup',wrap((req,res)=> {
   res.json({user:login(res,user)});
 }));
 const loginAttempts=new Map<string,{count:number;until:number}>();
+const loginWindowMs=15*60*1000;
+let nextLoginSweep=0;
 app.post('/api/auth/login',wrap((req,res)=> {
   const input=z.object({email:z.string().email(),password:z.string().max(200)}).parse(req.body);
-  const key=req.ip||'local', previous=loginAttempts.get(key);
-  if(previous&&previous.until>Date.now()&&previous.count>=10) throw fail(429,'Terlalu banyak percobaan masuk. Coba kembali dalam 15 menit.');
+  const time=Date.now();
+  if(time>=nextLoginSweep){
+    for(const [ip,attempt] of loginAttempts)if(attempt.until<=time)loginAttempts.delete(ip);
+    nextLoginSweep=time+loginWindowMs;
+  }
+  const key=verifiedGatewayIp(req)||req.ip||'local';
+  const previous=loginAttempts.get(key);
+  if(previous&&previous.until>time&&previous.count>=10) throw fail(429,'Terlalu banyak percobaan masuk. Coba kembali dalam 15 menit.');
   const row=db.prepare('SELECT * FROM users WHERE email=?').get(input.email.toLowerCase()) as any;
-  if(!row||!passwordMatches(input.password,row.password)) {loginAttempts.set(key,{count:previous&&previous.until>Date.now()?previous.count+1:1,until:Date.now()+900000});throw fail(401,'Email atau kata sandi tidak sesuai.');}
+  if(!row||!passwordMatches(input.password,row.password)) {loginAttempts.set(key,{count:previous&&previous.until>time?previous.count+1:1,until:time+loginWindowMs});throw fail(401,'Email atau kata sandi tidak sesuai.');}
   loginAttempts.delete(key);
   audit(row.id,'account.login',row.id);
   res.json({user:login(res,publicUser(row))});
@@ -195,7 +204,7 @@ app.post('/api/imports/:id/inspect-sheet',requireRole('operator'),wrap((req,res)
   res.json({...s,hidden:!!book.Workbook?.Sheets?.[book.SheetNames.indexOf(s.name)]?.Hidden,savedProfile:savedImportProfile(req.user.id,s.headers)});
 }));
 app.post('/api/imports',requireRole('operator'),wrap((req,res)=> {
-  const input=z.object({uploadId:z.string().uuid(),sheet:z.string().max(100),mapping:z.record(z.string()),headerRow:z.number().int().min(1),includeHidden:z.boolean().optional(),includeCompanions:z.boolean().optional(),profileName:z.string().trim().min(2).max(100).optional()}).parse(req.body);
+  const input=z.object({uploadId:z.string().uuid(),sheet:z.string().max(100),mapping:z.record(z.string(),z.string()),headerRow:z.number().int().min(1),includeHidden:z.boolean().optional(),includeCompanions:z.boolean().optional(),profileName:z.string().trim().min(2).max(100).optional()}).parse(req.body);
   const row=db.prepare('SELECT * FROM uploads WHERE id=? AND user_id=?').get(input.uploadId,req.user.id) as any;
   if(!row||!existsSync(row.path)) throw fail(404,'File unggahan tidak ditemukan atau telah kedaluwarsa.');
   const bytes=readFileSync(row.path), book=readBook(bytes);
@@ -241,7 +250,7 @@ function checkSourceLetterFields(work:Work, supplement:Record<string,string|unde
 }
 const assetSchema=z.object({type:z.string().trim().min(1).max(60),state:z.enum(['unknown','present','na']),quantity:z.number().finite().nullable(),unit:z.string().max(20),detail:z.string().max(300),transformers:z.array(z.object({quantity:z.number().finite(),capacity:z.number().finite()})).max(10).optional()}).strict();
 app.post('/api/records/shared-data',requireRole('operator'),wrap((req,res)=>{
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),revisions:z.record(z.number().int()),mode:modeSchema,supplement:supplementSchema.partial(),fillEmptyOnly:z.boolean().default(true),fromProfiles:z.boolean().default(true),apply:z.boolean().default(false),planHash:z.string().optional()}).strict().parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),revisions:z.record(z.string(),z.number().int()),mode:modeSchema,supplement:supplementSchema.partial(),fillEmptyOnly:z.boolean().default(true),fromProfiles:z.boolean().default(true),apply:z.boolean().default(false),planHash:z.string().optional()}).strict().parse(req.body);
   res.json(transaction(()=>{
     const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId));
     for(const w of works){noActiveJob(w);if(input.revisions[w.id]!==w.revision)throw fail(409,'Data berubah. Muat ulang sebelum memeriksa isian bersama.');}
@@ -265,7 +274,7 @@ app.post('/api/records/shared-data',requireRole('operator'),wrap((req,res)=>{
 app.patch('/api/records/:id',requireRole('operator'),wrap((req,res)=> {
   const work=accessibleWork(req,String(req.params.id));noActiveJob(work);
   const mode=modeSchema.parse(req.query.mode??'paket'),hadNoAssets=!!work.noInstalledAssets;
-  const input=z.object({revision:z.number().int(),supplement:supplementSchema.partial().optional(),supplementReason:z.string().max(1000).optional(),assets:z.array(assetSchema).min(1).max(30).optional(),assetsConfirmed:z.boolean().optional(),noInstalledAssets:z.boolean().optional(),corrections:z.record(z.union([z.string().max(1500),z.number().finite(),z.null()])).optional(),reason:z.string().max(1000).optional()}).strict().parse(req.body);
+  const input=z.object({revision:z.number().int(),supplement:supplementSchema.partial().optional(),supplementReason:z.string().max(1000).optional(),assets:z.array(assetSchema).min(1).max(30).optional(),assetsConfirmed:z.boolean().optional(),noInstalledAssets:z.boolean().optional(),corrections:z.record(z.string(),z.union([z.string().max(1500),z.number().finite(),z.null()])).optional(),reason:z.string().max(1000).optional()}).strict().parse(req.body);
   if(input.revision!==work.revision) throw fail(409,'Data berubah di sesi lain. Muat ulang sebelum menyimpan.');
   checkSourceLetterFields(work,input.supplement);
   if(input.assets&&new Set(input.assets.map(a=>a.type)).size!==input.assets.length)throw fail(400,'Jenis aktiva tidak boleh berulang.');
@@ -295,7 +304,7 @@ app.patch('/api/records/:id',requireRole('operator'),wrap((req,res)=> {
   res.json(recordView(work,records(),mode));
 }));
 app.post('/api/records/bulk',requireRole('operator'),wrap((req,res)=> {
-  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),supplement:supplementSchema.partial(),revisions:z.record(z.number().int()),assetsConfirmed:z.literal(true).optional(),mode:modeSchema.default('paket')}).parse(req.body);
+  const input=z.object({ids:z.array(z.string().uuid()).min(1).max(MAX_BATCH_RECORDS),supplement:supplementSchema.partial(),revisions:z.record(z.string(),z.number().int()),assetsConfirmed:z.literal(true).optional(),mode:modeSchema.default('paket')}).parse(req.body);
   const count=transaction(()=>{
     const works=[...new Set(input.ids)].map(recordId=>accessibleWork(req,recordId));
     for(const w of works){
@@ -409,7 +418,7 @@ app.get('/api/jobs/:id/download',wrap((req,res)=> {
   if(!files.length)throw fail(409,'Belum ada dokumen yang dapat diunduh.');
   if(files.some(file=>!existsSync(file.path)))throw fail(410,'Sebagian file telah melewati masa simpan. ZIP lengkap tidak tersedia; metadata tetap ada di riwayat.');
   res.attachment(name);
-  const zip=archiver('zip',{zlib:{level:6}});
+  const zip=new ZipArchive({zlib:{level:6}});
   zip.on('error',error=>res.destroy(error));
   zip.on('warning',error=>res.destroy(error));
   res.on('close',()=>{if(!res.writableFinished)zip.abort();});

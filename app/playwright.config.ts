@@ -6,6 +6,6 @@ export default defineConfig({
   use:{baseURL:`http://127.0.0.1:${webPort}`,viewport:{width:1440,height:1000},headless:true,actionTimeout:15000,channel:existsSync('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')?'msedge':undefined,trace:'retain-on-failure'},
   webServer:[
     {command:'node server/index.ts',url:`http://127.0.0.1:${apiPort}/api/health`,env:{ARUS_API_PORT:apiPort,ARUS_DATA_DIR:process.env.ARUS_E2E_DATA_DIR||'data/e2e'},reuseExistingServer:true,timeout:30000},
-    {command:`node node_modules/vinext/dist/cli.js dev --port ${webPort} --hostname 127.0.0.1`,url:`http://127.0.0.1:${webPort}`,env:{ARUS_API_PORT:apiPort,VINEXT_NO_DEV_LOCK:'1',ARUS_VITE_CACHE_DIR:`node_modules/.vite-e2e-${webPort}`},reuseExistingServer:true,timeout:60000},
+    {command:`node node_modules/vite/bin/vite.js --port ${webPort} --host 127.0.0.1`,url:`http://127.0.0.1:${webPort}`,env:{ARUS_API_PORT:apiPort,ARUS_VITE_CACHE_DIR:`node_modules/.vite-e2e-${webPort}`},reuseExistingServer:true,timeout:60000},
   ],
 });

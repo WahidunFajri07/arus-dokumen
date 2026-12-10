@@ -1,4 +1,4 @@
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import {utils} from 'xlsx';
 import {formatVolume,kinds,type Kind,type Mode} from '../shared/domain.ts';
 import {TEMPLATE_ASSETS,type TemplateCell,type TemplateRow} from '../shared/templates.ts';
@@ -119,7 +119,7 @@ function worksheet(snapshot:DocumentSnapshot,kind:Kind,styles:ReturnType<typeof 
 export async function renderExcel(snapshot:DocumentSnapshot,mode:Mode):Promise<Buffer> {
  const styles=workbookStyles();
  const sheets=kinds(mode).map(kind=>worksheet(snapshot,kind,styles));
- const zip=archiver('zip',{zlib:{level:4}});
+ const zip=new ZipArchive({zlib:{level:4}});
  const chunks:Buffer[]=[];
  const output=new Promise<Buffer>((resolve,reject)=>{
   zip.on('data',chunk=>chunks.push(chunk));

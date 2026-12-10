@@ -74,7 +74,7 @@ export function PDFPreview({url,kind,mode,onKindChange,onResult,onRefresh}:{url:
     (async()=>{
       const pdfjs=await import('pdfjs-dist');
       if(gone)return;
-      pdfjs.GlobalWorkerOptions.workerSrc='/pdf.worker.min.mjs';
+      pdfjs.GlobalWorkerOptions.workerSrc=`/pdf.worker.min.mjs?v=${pdfjs.version}`;
       task=pdfjs.getDocument({url,withCredentials:true});
       const pdf=await task.promise;
       const sheet=await pdf.getPage(Math.min(page,pdf.numPages));

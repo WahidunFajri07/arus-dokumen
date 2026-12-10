@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,existsSync,utimesSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
+import {once} from 'node:events';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
 import type {WorkView} from '../shared/domain.ts';
 import {romanMonth} from '../shared/domain.ts';
 import {legacyWorkWorkbook} from './fixtures/workbooks.ts';
+import {createGateway} from '../server/gateway.ts';
+import {clientIpHeader,gatewayTokenHeader} from '../server/proxy-client.ts';
 const scratch=mkdtempSync(path.join(tmpdir(),'arus-api-'));
 process.env.ARUS_DATA_DIR=scratch;
 process.env.ARUS_SAMPLE_ENABLED='1';
@@ -101,9 +104,9 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   const pdf=await fetch(base+'/files/'+pdfs[0].id,{headers:{Cookie:cookie}});
   assert.equal(pdf.status,200);const bytes=new Uint8Array(await pdf.arrayBuffer());assert.equal(Buffer.from(bytes.subarray(0,4)).toString(),'%PDF');
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const parsed=await getDocument({data:bytes,useSystemFonts:true}).promise;
+  const parsedTask=getDocument({data:bytes,useSystemFonts:true}),parsed=await parsedTask.promise;
   assert.equal(parsed.numPages,1);const content=await(await parsed.getPage(1)).getTextContent();const printable=content.items.map((i:any)=>i.str).join(' ');
-  assert.match(printable,/CIREBON/);assert.doesNotMatch(printable,/#REF!|#VALUE!|Sukabumi|Cibadak|DRAF|\bbaris \d+\s*\|/);await parsed.destroy();
+  assert.match(printable,/CIREBON/);assert.doesNotMatch(printable,/#REF!|#VALUE!|Sukabumi|Cibadak|DRAF|\bbaris \d+\s*\|/);await parsedTask.destroy();
   assert.deepEqual(Object.values(job.sourceFiles),['workbook-uji.xlsx']);
   const archiveMonths=['Februari-2026','Maret-2026','Januari-2026'];
   const expectedDocs=archiveMonths.flatMap((month,index)=>{
@@ -207,4 +210,35 @@ test('full API lifecycle: auth, workbook import, master, approvals, PDFs, ZIP, i
   assert.equal((await request('/workspace','GET',undefined,cookie)).res.status,401);
   assert.equal((await request('/auth/session','GET',undefined,cookie)).payload.user,null);
   assert.equal((await request('/auth/logout','POST',undefined,cookie)).res.status,200);
+});
+
+test('login rate limits follow the trusted gateway client and ignore untrusted forwarding',async t=>{
+  const token='gateway-token-for-dummy-test';
+  const prior=process.env.ARUS_GATEWAY_TOKEN;
+  process.env.ARUS_GATEWAY_TOKEN=token;
+  const apiPort=(server.address() as {port:number}).port;
+  const trusted=createGateway({apiPort,webPort:apiPort,token,trustedProxyIp:'127.0.0.1'});
+  const direct=createGateway({apiPort,webPort:apiPort,token});
+  t.after(async()=>{
+    if(prior===undefined)delete process.env.ARUS_GATEWAY_TOKEN;
+    else process.env.ARUS_GATEWAY_TOKEN=prior;
+    await Promise.all([trusted,direct].map(gateway=>new Promise<void>(resolve=>gateway.close(()=>resolve()))));
+  });
+  await Promise.all([trusted,direct].map(gateway=>once(gateway.listen(0,'127.0.0.1'),'listening')));
+  const url=(gateway:typeof trusted)=>`http://127.0.0.1:${(gateway.address() as {port:number}).port}/api`;
+  const login=async (origin:string,headers:Record<string,string>)=>{
+    const response=await fetch(origin+'/auth/login',{
+      method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'arus',...headers},
+      body:JSON.stringify({email:'unknown@arus.test',password:'test-password-long'}),
+    });
+    await response.body?.cancel();
+    return response.status;
+  };
+  const first='192.0.2.10',second='192.0.2.11';
+  for(let i=0;i<10;i++)assert.equal(await login(url(trusted),{'X-Forwarded-For':first}),401);
+  assert.equal(await login(url(trusted),{'X-Forwarded-For':first}),429);
+  assert.equal(await login(url(trusted),{'X-Forwarded-For':second}),401);
+  assert.equal(await login(base,{[clientIpHeader]:first,[gatewayTokenHeader]:'invalid-token'}),401);
+  assert.equal(await login(url(direct),{'X-Forwarded-For':first,[clientIpHeader]:first,[gatewayTokenHeader]:token}),401);
+  assert.equal(await login(url(trusted),{'X-Forwarded-For':`${first}, ${second}`}),401);
 });

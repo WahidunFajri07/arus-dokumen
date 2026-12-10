@@ -27,7 +27,7 @@ test('active variants supply profile proposals and persisted process selections;
  assert.deepEqual(await ok('/records/templates','POST',{ids:[work.id],mode:'pt',selection:{pt:a.id},revisions}),{count:0});
  assert.equal(records()[0].revision,work.revision);
  await ok('/records/templates','POST',{ids:[work.id],mode:'pt',selection:{pt:b.id},revisions:{[work.id]:work.revision}});work=records()[0];assert.equal(work.templateSelection?.pt,b.id);
- const pdf=await fetch(base+`/records/${work.id}/preview?kind=pt`,{headers:{Cookie:cookie}});assert.equal(pdf.status,200);const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');const parsed=await getDocument({data:new Uint8Array(await pdf.arrayBuffer()),useSystemFonts:true}).promise;const text=(await(await parsed.getPage(1)).getTextContent()).items.map((c:any)=>c.str).join(' ');assert.match(text,/TEMPLATE B/);assert.match(text,/KANTOR DUMMY A/);await parsed.destroy();
+ const pdf=await fetch(base+`/records/${work.id}/preview?kind=pt`,{headers:{Cookie:cookie}});assert.equal(pdf.status,200);const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');const parsedTask=getDocument({data:new Uint8Array(await pdf.arrayBuffer()),useSystemFonts:true}),parsed=await parsedTask.promise;const text=(await(await parsed.getPage(1)).getTextContent()).items.map((c:any)=>c.str).join(' ');assert.match(text,/TEMPLATE B/);assert.match(text,/KANTOR DUMMY A/);await parsedTask.destroy();
  await ok(`/records/${work.id}/submit`,'POST',{mode:'pt',revision:work.revision});await ok(`/records/${work.id}/approve`,'POST',{mode:'pt',revision:work.revision});
  const approved=records().find(w=>w.id===work.id)!;
  assert(approved.approval);
