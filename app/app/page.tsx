@@ -145,6 +145,7 @@ export default function Home() {
     </aside>
     <div className="main-shell">
     <header className="topbar">
+      <div className="topbar-brand"><Brand/></div>
       <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13}/><strong>{PAGE_NAMES[page]}</strong></div>
       <div className="topbar-actions">
         <span className="today">{new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date())}</span>

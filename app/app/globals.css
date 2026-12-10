@@ -117,7 +117,7 @@ input::placeholder, textarea::placeholder { color: #64746c; }
 .pdf-stage[aria-busy=true] { min-height: 230px; }
 body:has(.modal-backdrop) { overflow: hidden; }
 
-.bottom-navigation, .navigation-sheet { display: none; }
+.topbar-brand, .bottom-navigation, .navigation-sheet { display: none; }
 .more-navigation { display: grid; gap: 6px; }
 .more-navigation button {
   display: flex;
@@ -142,9 +142,10 @@ body:has(.modal-backdrop) { overflow: hidden; }
   .main-shell { margin-left: 0; min-height: 100dvh; }
   .app-shell { padding-bottom: var(--compact-nav-height); }
   .topbar { height: 60px; padding: 0 14px; gap: 8px; }
-  .breadcrumb { min-width: 0; }
-  .breadcrumb>span, .breadcrumb>svg, .today, .topbar-divider { display: none; }
-  .breadcrumb strong { color: var(--ink); font-size: 14px; font-weight: 650; }
+  .topbar-brand { display: block; }
+  .topbar-brand .brand { gap: 6px; font-size: 24px; letter-spacing: -1px; }
+  .topbar-brand svg { width: 24px; height: 24px; }
+  .breadcrumb, .today, .topbar-divider { display: none; }
   .topbar-actions { flex-shrink: 0; gap: 2px; }
   .topbar-actions .icon-button, .topbar-actions .profile-button { width: 44px; height: 44px; }
   .main-content { padding: 20px 16px 24px; }

@@ -8,6 +8,8 @@ test('mobile navigation stays at the bottom when the on-screen keyboard opens',a
   const navigation=page.locator('.bottom-navigation');
   await navigation.getByRole('button',{name:'Lainnya',exact:true}).click();
   await page.getByRole('dialog',{name:'Lainnya',exact:true}).getByRole('button',{name:'Pengaturan',exact:true}).click();
+  await expect(page.getByRole('banner').getByText('arus.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Pengaturan',exact:true})).toBeVisible();
   const field=page.getByLabel('Masa simpan file (hari)',{exact:true});
   await field.focus();
   await expect(navigation).toBeVisible();
@@ -231,6 +233,11 @@ test('account avatar toggles the profile dropdown and signs out on desktop and m
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});
     await signInTestAdmin(page);
+    const topbar=page.getByRole('banner');
+    const mobile=width===390;
+    const topbarLabel=topbar.getByText(mobile?'arus.':'Ikhtisar',{exact:true});
+    await expect(topbarLabel).toBeVisible();
+    await expect(topbar.getByText(mobile?'Ikhtisar':'arus.',{exact:true})).toBeHidden();
     const avatar=page.getByRole('button',{name:'Profil akun',exact:true});
     const profile=page.getByRole('group',{name:'Profil akun'});
     const logout=profile.getByRole('button',{name:'Keluar akun',exact:true});
@@ -255,7 +262,7 @@ test('account avatar toggles the profile dropdown and signs out on desktop and m
     await avatar.click();
     await expect(profile).toBeHidden();
     await avatar.click();
-    await page.getByRole('banner').getByText('Ikhtisar',{exact:true}).click();
+    await topbarLabel.click();
     await expect(profile).toBeHidden();
     await avatar.click();
     await logout.click();
